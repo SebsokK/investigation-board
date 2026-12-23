@@ -1,10 +1,60 @@
-# Investigation Board
+# Investigation Board (SebsokK fork)
 
-![Foundry v14](https://img.shields.io/badge/foundry-v14-blue?style=for-the-badge) ![Github All Releases](https://img.shields.io/github/downloads/mordachai/investigation-board/total.svg?style=for-the-badge) ![GitHub Release](https://img.shields.io/github/v/release/mordachai/investigation-board?display_name=tag&style=for-the-badge&label=Current%20version&cacheSeconds=60&v=6.0.1)
+A fork of **[Investigation Board](https://github.com/mordachai/investigation-board)** by Mordachai, a shared clue board for Foundry VTT: everyone at the table creates, moves and connects notes on the scene, while the GM decides what the players have found.
 
-**Pin it. Tie it with yarn. Solve it together.** A shared clue board for Foundry VTT: everyone at the table creates, moves and connects notes on the scene, while the GM decides what the players have found. Made for City of Mist, Call of Cthulhu and every conspiracy you run.
+This version is made for boards laid out **straight on a map**, where space is short and text has to stay readable. It is based on v6.2.0 and keeps all of its features.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W7W01A1ZN1)
+<img width="900" alt="Photos, sticky notes and an index card joined by red yarn on a town map" src=".github/readme/fork-board.jpg" />
+
+## Install
+
+Paste this in the *Manifest URL* field of Foundry's *Install Module* window:
+
+```
+https://github.com/SebsokK/investigation-board/releases/latest/download/module.json
+```
+
+Foundry **v14**. The fork has the same id as the original, so it **replaces** it, and your existing notes keep working. If the original is installed, uninstall it first. Pasted and dropped images are kept in the module's `storage` folder: back it up before uninstalling.
+
+> A GM must be online for players to create and edit notes.
+
+Tested as GM on Foundry 14.371, not yet with a player account.
+
+## What This Fork Changes
+
+### Write on the board
+
+**Double-click the board** to pin a sticky note there and type. **Double-click a note** to edit its text in place: stickies, photo captions, index cards and lists. Click elsewhere or press **Esc** to save. Zoomed out, the note grows while you write, so you can read it.
+
+<img width="700" alt="A sticky note being edited in place, with the bar of actions above it" src=".github/readme/fork-write.jpg" />
+
+### Common actions above the note
+
+Select a note and a small bar gives you its color, red circles, picture, yarn, hide or reveal, and a larger view. **…** or a right-click opens the rest. Select several notes to hide, reveal or recolor them together.
+
+<img width="700" alt="The bar above a selected photo, with its short menu open" src=".github/readme/fork-bar.jpg" />
+
+### Notes that fit their text
+
+Sticky notes, photos and index cards take the size of what is written on them. Resize one by hand and it keeps your size, until you tick **Fit note to text** in its settings.
+
+### A handmade look
+
+- Two handwritten fonts that stay readable when small: **Kalam** (the default) and **Gochi Hand**.
+- Paper textures, lifted corners, a slight tilt around the pin, and softer paper and ink colors.
+- **Red circles**: while writing, select words and click the circle, or type `((like this))`.
+- Short animations when notes arrive or move. The tilt and the animations can be turned off.
+
+### Also
+
+- The toolbar has six buttons instead of twelve.
+- Finish a yarn by clicking anywhere on the other note, not just on its pin.
+- Notes in Rock Salt, the former default font, change to Kalam once per world.
+- The Sci-Fi theme hasn't been tested with these changes. Its setting only shows in worlds that already use it.
+
+---
+
+*The rest of this page is adapted from the original documentation. Its videos and pictures show the original module.*
 
 ## Watch: Build a Case from Scratch
 
@@ -30,16 +80,12 @@
 
 <img width="900" alt="All notes on the Detective's Office scene" src="https://raw.githubusercontent.com/mordachai/investigation-board/main/.github/readme/board-office.webp" />
 
-**Holo Grid** (Sci-Fi theme, Circuit connections, neon stamps)
-
-<img width="900" alt="All notes on the Holo Grid scene with the Sci-Fi theme" src="https://github.com/user-attachments/assets/97b64696-de5b-4009-bee1-68f753f0340e" />
-
 ## Quick Start
 
-1. Open the **Investigation Board** toolbar (magnifying glass) and click a note type.
-2. **Connect**: click a note's pin, then another note's pin. Right-click empty canvas while connecting to create a new linked note there.
+1. Open the **Investigation Board** toolbar (magnifying glass), then double-click the board for a sticky note, or pick another type in the toolbar. **…** holds handouts, audio, video, pins, notes from files and batch edit.
+2. **Connect**: click a note's pin, or the yarn button above it, then another note. Right-click empty canvas while connecting to create a new linked note there.
 3. **Drag anything in**: Actors, Items, Scenes, journal pages, sounds, image files, or paste an image (Ctrl+V).
-4. **Right-click a note**: stamps, hide/reveal, frame swap, open the linked document.
+4. **Select a note** for its common actions. **Right-click** it for all settings, stamps, frame swap and the linked document.
 5. **GM**: open **Case Files** to decide what players have discovered, and reveal maps region by region.
 
 **Shift + drag** a pin to move it · **Alt + drag** to resize it · **Delete**, **Ctrl+C / V**, **Ctrl+Z** work for everyone · **Esc** cancels a connection.
@@ -53,7 +99,6 @@
 - **Macros**: one click turns clues and regions into hotbar macros. Pairs with [Macro Button](https://github.com/mordachai/macro-button).
 - **Video notes**: CCTV, CRT, projector or phone footage with grain, glitches and a running timestamp, played in sync for all. [Watch](https://youtu.be/Lvu1c6NTcsU)
 - **[Lists and timelines](#lists-and-timelines)**: tick items off right on the board, keep a timeline that sorts itself, and hide items until they're discovered.
-- **Sci-Fi theme**: holo notes, terminal docs, glowing circuit connections and neon stamps (Encrypted, Flatlined, Logged, Signal Lost, Expunged, Target).
 - **Adventures**: export an Adventure and its Case Files, alternate maps and macros go with it.
 
 ### Alternate Scenes
@@ -64,7 +109,7 @@
 
 ### Lists and timelines
 
-A List note holds one item per line. Click an item on the board to tick it off for everyone; double-click the note for a larger view. Pick a style in the note's edit window: **Bullets**, **Boxes**, **Numbered** or **Timeline**.
+A List note holds one item per line. Click an item on the board to tick it off for everyone; double-click the note to edit its lines, and use the magnifying glass above it for a larger view. Pick a style in the note's **All Settings**: **Bullets**, **Boxes**, **Numbered** or **Timeline**.
 
 **Timeline.** Write one event per line, date first:
 
@@ -86,23 +131,21 @@ The **Timeline Dates** setting decides whether `05/10/1925` means 5 October or M
 
 | Setting | What it does |
 | --- | --- |
-| **Configure Appearance** | Board theme (Classic or Sci-Fi), font and size, default note and ink colors, pin set (or no pins), stamp color and folder, connection width and style (yarn or circuit). Players can set their own colors. |
+| **Configure Appearance** | Font and size, default note and ink colors, pin set (or no pins), stamp color and folder, connection width. Players can set their own colors. |
 | **Configure Note Defaults** (GM) | Default size and placeholder text of each note type. |
 | **Player Permissions** (GM) | Optional: let players browse or upload files. The board itself needs no permission. |
 | **Automatic Scale per Scene** | Sizes notes to the map's width. With it on, *Scene Scale* is a multiplier; off, a fixed scale. |
+| **Note Tilt** | How much notes lean. 0 keeps them straight. |
+| **Board Animations** | Notes and yarn move when added or moved. Each player can turn it off. |
 | **Show Selection Controls** | Selection box and rotate handle on selected notes. **Allow Scaling** adds the resize handle. |
 | **Drop Clues as Photos** | Clues dropped into a journal become small photos instead of links. Alt + drop does the other. |
 | **Timeline Dates** | Whether timelines read `05/10/1925` as day first or month first. Set from the GM's computer the first time; the same for everyone. |
 | **Character Name Key** | Where photo notes read an actor's name, e.g. `prototypeToken.name` or `system.alias`. |
 
-## Install
+## Credits and License
 
-Search **Investigation Board** in Foundry's *Add-on Modules*, or paste this manifest:
+Investigation Board is made by [Mordachai](https://github.com/mordachai/investigation-board). If you like it, [support them on Ko-fi](https://ko-fi.com/W7W01A1ZN1).
 
-```
-https://github.com/mordachai/investigation-board/releases/latest/download/module.json
-```
+The changes in this fork were made by SebsokK with Claude (AI).
 
-Foundry **v14**. For v13 use [this manifest](https://github.com/mordachai/investigation-board/releases/download/v4.10.1/module.json); for v12, version 1.3.2.
-
-> A GM must be online for players to create and edit notes.
+[MIT License](LICENSE). The Kalam and Gochi Hand fonts are under the [SIL Open Font License](assets/fonts/kalam-OFL.txt).
