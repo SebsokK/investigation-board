@@ -2,6 +2,7 @@ import { MODULE_ID } from "../config.js";
 import { getActorDisplayName, openDocument, mediaModeOf } from "./helpers.js";
 import { stripHtml, composeEntryText } from "./creation-utils.js";
 import { playerListText } from "./list-note.js";
+import { stripMarks } from "./marks.js";
 
 /**
  * Case Files — the GM's organizer for investigation assets.
@@ -448,7 +449,7 @@ function namedNotes(entry) {
 function labelFromText(entry, text) {
   // An unnamed actor's notes may hold players' guesses — never adopt those as the name.
   if (!NAMED_NOTE[entry.kind] || entry.unnamed || typeof text !== "string") return null;
-  const t = text.trim();
+  const t = stripMarks(text).trim();
   if (!t || t === UNKNOWN) return null;
   return entry.kind === "text" ? t.split(/\n\s*\n/)[0].trim() || null : t;
 }
@@ -466,7 +467,7 @@ async function pushLabel(entry) {
   for (const { scene, drawing } of namedNotes(entry)) {
     const current = drawing.flags[MODULE_ID].text ?? "";
     const text = textWithLabel(entry, current);
-    if (text === current) continue;
+    if (stripMarks(text) === stripMarks(current)) continue;     // keeps the note's circled words
     if (!perScene.has(scene)) perScene.set(scene, []);
     perScene.get(scene).push({ _id: drawing.id, [`flags.${MODULE_ID}.text`]: text });
   }
@@ -1075,7 +1076,7 @@ function entryFromNote(drawing) {
   };
   if (kind === "image") {
     // The caption as written ("???" stays "???"), else a file name that reads like words.
-    const caption = (flags.text ?? "").trim();
+    const caption = stripMarks(flags.text).trim();
     entry.image = flags.image || null;
     entry.label = caption || readableFileName(flags.image) || NOTE_NAME[flags.type];
     return entry;
@@ -1091,7 +1092,7 @@ function entryFromNote(drawing) {
     entry.text = playerListText(raw).trim();
     return entry;
   }
-  entry.label = title || first?.trim() || NOTE_NAME[flags.type];
+  entry.label = title || stripMarks(first).trim() || NOTE_NAME[flags.type];
   entry.text = title ? raw.trim() : rest.join("\n\n");
   return entry;
 }

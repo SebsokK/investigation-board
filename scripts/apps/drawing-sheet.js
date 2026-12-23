@@ -7,7 +7,10 @@ import {
   LIST_STYLES,
 } from '../config.js';
 import { listStyleOf, pruneDone, playerListText, mergeHiddenLines, gameTimeLabel } from '../utils/list-note.js';
-import { getAvailablePinFiles, getActiveTheme, resolveInk, mediaModeOf, tapeEffectOn } from '../utils/helpers.js';
+import { canFit } from '../utils/note-fit.js';
+import { stripMarks, toggleMark } from '../utils/marks.js';
+import { PAPER_FINISHES } from '../canvas/paper.js';
+import { getAvailablePinFiles, getActiveTheme, resolveInk, resolveTint, mediaModeOf, tapeEffectOn } from '../utils/helpers.js';
 import { collaborativeUpdate } from '../utils/socket-handler.js';
 import { getBoardLayer } from '../canvas/board.js';
 import { applyTapeEffectToSound } from '../utils/audio-utils.js';
@@ -105,6 +108,9 @@ export class CustomDrawingSheet extends DrawingConfig {
     context.fontSize = customData.fontSize;
     context.audioEffectEnabled = customData.audioEffectEnabled;
     context.tint = customData.tint;
+    context.autoFit = customData.autoFit;
+    context.paper = customData.paper;
+    context.paperFinishes = getActiveTheme().paper ? PAPER_FINISHES : null;
     context.textColor = customData.textColor;
     context.stickyTints = customData.stickyTints;
     context.inkColors = customData.inkColors;
@@ -220,7 +226,9 @@ export class CustomDrawingSheet extends DrawingConfig {
           : 'modules/investigation-board/assets/placeholder.webp'),
       font: ibFlags.font || game.settings.get(MODULE_ID, 'font'),
       fontSize: ibFlags.fontSize || defaultFontSize,
-      tint: ibFlags.tint || '#ffffff',
+      tint: resolveTint(ibFlags.tint),
+      autoFit: ibFlags.autoFit !== false,
+      paper: ibFlags.paper || 'auto',
       textColor: resolveInk(ibFlags.textColor),
       stickyTints: getActiveTheme().stickyTints,
       inkColors: getActiveTheme().inkColors,
@@ -462,6 +470,18 @@ export class CustomDrawingSheet extends DrawingConfig {
 
     // Show connection numbers on connected notes
     showConnectionNumbers(this.document.id);
+
+    // Circle the selected words in red. mousedown would take the focus (and selection)
+    const circleBtn = this.element.querySelector('.ib-circle-btn');
+    if (circleBtn) {
+      circleBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
+      circleBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!toggleMark(this.element.querySelector("textarea[name='text']"))) {
+          ui.notifications.info('Select the words to circle first.');
+        }
+      });
+    }
 
     // Drop zone handling
     const dropZone = this.element.querySelector('.ib-drop-zone');
@@ -768,6 +788,11 @@ export class CustomDrawingSheet extends DrawingConfig {
             updates[`flags.${MODULE_ID}.text`] = data.text || '';
           }
 
+          if (canFit({ type: noteType })) {
+            updates[`flags.${MODULE_ID}.autoFit`] = !!data.autoFit;
+            if (data.paper !== undefined) updates[`flags.${MODULE_ID}.paper`] = data.paper;
+          }
+
           // Save image for photo and handout notes.
           // The image field is hidden from users without FILES_BROWSE
           // (canViewSensitive) — data.image is undefined then, and writing the
@@ -866,7 +891,7 @@ export class CustomDrawingSheet extends DrawingConfig {
             const typeLabel = noteType === 'media'
               ? (mediaModeOf(this.document.flags[MODULE_ID]) === 'video' ? 'Video Note' : 'Audio Note')
               : NOTE_TYPE_LABELS[noteType];
-            updates.name = (data.text || '').trim() || typeLabel || '';
+            updates.name = stripMarks(data.text).trim() || typeLabel || '';
           }
 
           if (data.linkedObject !== undefined) {

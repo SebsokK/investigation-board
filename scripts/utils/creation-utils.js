@@ -1,8 +1,10 @@
+import { stripMarks } from "./marks.js";
 import { MODULE_ID, FONTS, NOTE_TYPE_LABELS } from "../config.js";
 import { BOARD_LAYER, isBoardActive, boardNotes } from "../canvas/board.js";
 import { getActorDisplayName, getEffectiveScale, getActiveTheme, getDefaultInk } from "./helpers.js";
 import { collaborativeCreate, collaborativeCreateMany, collaborativeUpdate } from "./socket-handler.js";
 import { getEntry, findEntryBySource } from "./case-files.js";
+import { canEditInline } from "../canvas/inline-editor.js";
 
 /**
  * Strips HTML tags from journal page content, preserving paragraph breaks.
@@ -119,7 +121,7 @@ function buildNoteCreateData({ x, y, width, height, fillColor, fillAlpha, flags 
   // Mirror text (or title, for document notes) into the top-level `name` field so the
   // note is identifiable by content in Foundry's Drawings sidebar list instead of
   // showing a raw ID. Handout/pin have no text field — fall back to the type label.
-  const name = (["document", "list"].includes(flags.type) ? flags.title : flags.text)?.trim()
+  const name = (["document", "list"].includes(flags.type) ? flags.title : stripMarks(flags.text))?.trim()
     || NOTE_TYPE_LABELS[flags.type]
     || "";
 
@@ -244,7 +246,7 @@ export async function swapNoteFrame(drawingDoc) {
   await collaborativeUpdate(drawingDoc.id, update, drawingDoc.parent?.id);
 }
 
-export async function createNote(noteType, { x = null, y = null, mediaMode = "audio" } = {}) {
+export async function createNote(noteType, { x = null, y = null, mediaMode = "audio", image = null } = {}) {
   const scene = canvas.scene;
   if (!scene) {
     console.error("Cannot create note: No active scene.");
@@ -279,11 +281,16 @@ export async function createNote(noteType, { x = null, y = null, mediaMode = "au
   }
 
   // Get default text from settings (fallback if missing)
-  const defaultText = ["handout", "pin", "document", "list"].includes(noteType)
+  const textKey = `${isVideo ? "video" : noteType}NoteDefaultText`;
+  let defaultText = ["handout", "pin", "document", "list"].includes(noteType)
                     ? ""
-                    : (game.settings.get(MODULE_ID, `${isVideo ? "video" : noteType}NoteDefaultText`) || "Notes");
+                    : (game.settings.get(MODULE_ID, textKey) || "Notes");
+  // Notes written on directly start empty, unless the GM chose a text of their own
+  if (canEditInline({ type: noteType })
+      && defaultText === game.settings.settings.get(`${MODULE_ID}.${textKey}`)?.default) defaultText = "";
 
   const extraFlags = {};
+  if (image) extraFlags.image = image;
 
   // Apply default colors from settings
   if (noteType !== "handout" && noteType !== "pin") {

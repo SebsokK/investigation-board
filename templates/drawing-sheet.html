@@ -43,6 +43,8 @@
       <div class="font-select-group">
         <label for="font">Font:</label>
         <select name="font">
+          <option value="Kalam"            {{#if (eq font "Kalam")}}selected{{/if}}>Kalam</option>
+          <option value="Gochi Hand"            {{#if (eq font "Gochi Hand")}}selected{{/if}}>Gochi Hand</option>
           <option value="Rock Salt"            {{#if (eq font "Rock Salt")}}selected{{/if}}>Rock Salt</option>
           <option value="Caveat"               {{#if (eq font "Caveat")}}selected{{/if}}>Caveat</option>
           <option value="Courier New"          {{#if (eq font "Courier New")}}selected{{/if}}>Courier New</option>
@@ -132,6 +134,8 @@
       <div class="font-select-group">
         <label for="font">Font:</label>
         <select name="font">
+          <option value="Kalam"            {{#if (eq font "Kalam")}}selected{{/if}}>Kalam</option>
+          <option value="Gochi Hand"            {{#if (eq font "Gochi Hand")}}selected{{/if}}>Gochi Hand</option>
           <option value="Rock Salt"            {{#if (eq font "Rock Salt")}}selected{{/if}}>Rock Salt</option>
           <option value="Caveat"               {{#if (eq font "Caveat")}}selected{{/if}}>Caveat</option>
           <option value="Courier New"          {{#if (eq font "Courier New")}}selected{{/if}}>Courier New</option>
@@ -168,6 +172,25 @@
     <div class="form-group">
       <label for="text">Note Text:</label>
       <textarea name="text" rows="4" placeholder="Enter note text...">{{text}}</textarea>
+    </div>
+    <div class="ib-text-tools">
+      <button type="button" class="ib-circle-btn" data-ib-tip="Circle the selected words: ((like this))">
+        <i class="far fa-circle"></i> Circle
+      </button>
+      <label class="ib-auto-fit">
+        <input type="checkbox" name="autoFit" {{#if autoFit}}checked{{/if}} />
+        Fit note to text
+      </label>
+      {{#if paperFinishes}}
+      <label class="ib-paper-finish">
+        Paper:
+        <select name="paper">
+          {{#each paperFinishes}}
+            <option value="{{@key}}" {{#if (eq ../paper @key)}}selected{{/if}}>{{this}}</option>
+          {{/each}}
+        </select>
+      </label>
+      {{/if}}
     </div>
 
     <hr class="ib-section-divider">
@@ -210,6 +233,8 @@
       <div class="font-select-group">
         <label for="font">Font:</label>
         <select name="font">
+          <option value="Kalam"            {{#if (eq font "Kalam")}}selected{{/if}}>Kalam</option>
+          <option value="Gochi Hand"            {{#if (eq font "Gochi Hand")}}selected{{/if}}>Gochi Hand</option>
           <option value="Rock Salt"            {{#if (eq font "Rock Salt")}}selected{{/if}}>Rock Salt</option>
           <option value="Caveat"               {{#if (eq font "Caveat")}}selected{{/if}}>Caveat</option>
           <option value="Courier New"          {{#if (eq font "Courier New")}}selected{{/if}}>Courier New</option>
@@ -350,6 +375,8 @@
         <div class="font-select-group">
           <label>Font:</label>
           <select name="font">
+            <option value="Kalam"            {{#if (eq font "Kalam")}}selected{{/if}}>Kalam</option>
+            <option value="Gochi Hand"            {{#if (eq font "Gochi Hand")}}selected{{/if}}>Gochi Hand</option>
             <option value="Rock Salt"            {{#if (eq font "Rock Salt")}}selected{{/if}}>Rock Salt</option>
             <option value="Caveat"               {{#if (eq font "Caveat")}}selected{{/if}}>Caveat</option>
             <option value="Courier New"          {{#if (eq font "Courier New")}}selected{{/if}}>Courier New</option>

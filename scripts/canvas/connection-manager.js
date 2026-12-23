@@ -3,6 +3,7 @@ import { getBoardLayer, isBoardActive, boardNotes } from "./board.js";
 import { collaborativeUpdate } from "../utils/socket-handler.js";
 import { getEffectiveScale } from "../utils/helpers.js";
 import { isVeiledAt } from "../utils/revelation.js";
+import { animate, motionEnabled, easeOut } from "./motion.js";
 
 // Pin-click connection state variables
 export let pinConnectionFirstNote = null;
@@ -61,13 +62,14 @@ function pseudoRandom(seed) {
   return x - Math.floor(x);
 }
 
-// Helper function to draw a yarn line
-function drawYarnLine(graphics, x1, y1, x2, y2, color, width, animated = false, animationOffset = 0) {
+// Helper function to draw a yarn line. `pull` (animations only): how far along its path
+// the yarn reaches (0-1), and its sag as a multiple of the usual one.
+function drawYarnLine(graphics, x1, y1, x2, y2, color, width, animated = false, animationOffset = 0, pull = null) {
   const sceneScale = getEffectiveScale();
   const midX = (x1 + x2) / 2;
   const midY = (y1 + y2) / 2;
   const distance = Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
-  const sagAmount = distance * 0.15;
+  const sagAmount = distance * 0.15 * (pull?.sag ?? 1);
   const dx = x2 - x1;
   const horizontalOffset = dx * 0.05;
   const ctrlX = midX + horizontalOffset;
@@ -76,8 +78,16 @@ function drawYarnLine(graphics, x1, y1, x2, y2, color, width, animated = false, 
   // Use a stable seed based on coordinates to stop flickering
   const stableSeed = Math.floor((Math.abs(x1) + Math.abs(y1) + Math.abs(x2) + Math.abs(y2)) * 100) % 10000;
   const wobble = (stableSeed % 100 / 100) * (20 * sceneScale) - (10 * sceneScale);
-  const controlPointX = ctrlX + wobble;
-  const controlPointY = ctrlY;
+  let controlPointX = ctrlX + wobble;
+  let controlPointY = ctrlY;
+  if (pull && pull.reach < 1) {
+    // The first part of a quadratic curve is one too, with these points
+    const t = Math.max(pull.reach, 0.01), u = 1 - t;
+    x2 = u * u * x1 + 2 * u * t * controlPointX + t * t * x2;
+    y2 = u * u * y1 + 2 * u * t * controlPointY + t * t * y2;
+    controlPointX = u * x1 + t * controlPointX;
+    controlPointY = u * y1 + t * controlPointY;
+  }
 
   // --- DRAW SHADOW LINE FIRST ---
   const shadowOffset = 3 * sceneScale;
@@ -736,6 +746,68 @@ function onAnchorPointerDown(event, drawing, side) {
   canvas.stage.once('pointerup', onUp);
 }
 
+// ---------------------------------------------------------------------------
+// Yarn in motion: a new one is pulled from pin to pin, those of a moved note bounce.
+// Meanwhile it is drawn in a Graphics of its own, so the others aren't redrawn.
+// ---------------------------------------------------------------------------
+const pulls = new Map();        // "source>target" → { graphics, args, reach, sag }
+let knownYarns = null;          // { sceneId, keys }: a yarn not in it is new
+
+const yarnKey = (sourceId, targetId) => `${sourceId}>${targetId}`;
+const isYarnStyle = () => (game.settings.get(MODULE_ID, "connectionLineStyle") || DEFAULT_CONNECTION_LINE_STYLE) !== "circuit";
+
+function pullYarn(key, duration, pose) {
+  pulls.get(key)?.graphics?.destroy();
+  const pull = { graphics: null, args: null, ...pose(0) };
+  pulls.set(key, pull);
+  animate(`yarn.${key}`, duration, t => {
+    if (pulls.get(key) !== pull) return;
+    if (t === 1) {
+      pulls.delete(key);
+      if (pull.graphics && !pull.graphics.destroyed) pull.graphics.destroy();
+      return requestGlobalRedraw();
+    }
+    Object.assign(pull, pose(t));
+    drawPulledYarn(pull);
+  });
+}
+
+function drawPulledYarn(pull) {
+  if (!pull.args) return;
+  pull.graphics.clear();
+  drawYarnLine(pull.graphics, ...pull.args, false, 0, pull);
+}
+
+const bounce = t => Math.cos(t * Math.PI * 5) * Math.exp(-4 * t) * (1 - t);
+
+/** Starts the animation of yarns that appeared since the last call (none on a new scene). */
+function pullNewYarns() {
+  const keys = new Set();
+  for (const doc of canvas.scene.drawings) {
+    for (const conn of doc.flags[MODULE_ID]?.connections ?? []) keys.add(yarnKey(doc.id, conn.targetId));
+  }
+  const known = knownYarns?.sceneId === canvas.scene.id ? knownYarns.keys : null;
+  knownYarns = { sceneId: canvas.scene.id, keys };
+  if (!known || !isYarnStyle() || !motionEnabled()) return;
+  for (const key of keys) {
+    if (known.has(key)) continue;
+    pullYarn(key, 1000, t => t < 0.4
+      ? { reach: easeOut(t / 0.4), sag: 1.5 }
+      : { reach: 1, sag: 1 + 0.5 * bounce((t - 0.4) / 0.6) });
+  }
+}
+
+/** Bounces the yarns of a note that was moved. */
+export function bounceYarns(noteId) {
+  if (!isYarnStyle() || !motionEnabled()) return;
+  for (const doc of canvas.scene.drawings) {
+    for (const { targetId } of doc.flags[MODULE_ID]?.connections ?? []) {
+      if (doc.id !== noteId && targetId !== noteId) continue;
+      pullYarn(yarnKey(doc.id, targetId), 800, t => ({ reach: 1, sag: 1 + 0.45 * bounce(t) }));
+    }
+  }
+}
+
 // Coalesces bursts of updatePins()+drawAllConnectionLines() calls (e.g. N notes each
 // calling draw()/refresh() during canvasReady or a bulk import) into a single pass on
 // the next animation frame, instead of running the full O(N) global redraw N times.
@@ -789,7 +861,8 @@ export function drawAllConnectionLines(animationOffset = 0) {
     hiddenLines.clear();
   }
 
-  const useAnchors = (game.settings.get(MODULE_ID, "connectionLineStyle") || DEFAULT_CONNECTION_LINE_STYLE) === "circuit";
+  const useAnchors = !isYarnStyle();
+  pullNewYarns();
 
   boardNotes().forEach(drawing => {
     const noteData = drawing.document.flags[MODULE_ID];
@@ -817,6 +890,18 @@ export function drawAllConnectionLines(animationOffset = 0) {
 
       let lineColor = conn.color || "#FF0000";
       const lineWidth = (conn.width || game.settings.get(MODULE_ID, "connectionLineWidth") || DEFAULT_CONNECTION_LINE_WIDTH) * sceneScale;
+
+      // In motion: drawn on its own until it settles
+      const pull = !lineHidden && !useAnchors && pulls.get(yarnKey(drawing.document.id, conn.targetId));
+      if (pull) {
+        if (!pull.graphics || pull.graphics.destroyed) {
+          pull.graphics = connectionLinesContainer.addChild(new PIXI.Graphics());
+        }
+        pull.args = [sourcePin.x, sourcePin.y, targetPin.x, targetPin.y, toYarnColorNum(lineColor), lineWidth];
+        drawPulledYarn(pull);
+        return;
+      }
+
       drawConnectionLine(
         lineHidden ? hiddenLines : connectionLinesContainer,
         sourcePin.x,
@@ -1326,6 +1411,7 @@ function onPinDragMove(event) {
     // Move note body visually (shape is positioned at center with pivot at center)
     if (drawing.shape && !drawing.shape.destroyed) {
       drawing.shape.position.set(newX + noteWidth / 2, newY + noteHeight / 2);
+      drawing._placeShape?.(newX, newY);
     }
 
     // Move pin sprite visually (it lives in pinsContainer at world coords).
@@ -1611,6 +1697,13 @@ export function isInConnectionMode() {
 export function beginConnectionFrom(drawing) {
   if (!isBoardActive()) return;
   _startConnectionMode(drawing);
+}
+
+/** End the yarn being drawn on this note: a click anywhere on it, not only on its pin. */
+export function endConnectionAt(drawing) {
+  if (drawing === pinConnectionFirstNote || !drawing.pinSprite || drawing.pinSprite.destroyed) return;
+  createConnection(pinConnectionFirstNote, drawing);
+  resetPinConnectionState();
 }
 
 export function cleanupConnectionLines() {

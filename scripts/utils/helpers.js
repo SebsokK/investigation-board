@@ -1,4 +1,4 @@
-import { MODULE_ID, DEFAULT_PIN_FOLDER, PIN_COLORS, DEFAULT_STAMP_FOLDER, STAMP_IMAGES, FONTS, THEME_ASSETS, DEFAULT_BOARD_THEME } from "../config.js";
+import { MODULE_ID, DEFAULT_PIN_FOLDER, PIN_COLORS, DEFAULT_STAMP_FOLDER, STAMP_IMAGES, THEME_ASSETS, DEFAULT_BOARD_THEME } from "../config.js";
 
 // ---------------------------------------------------------------------------
 // Media notes
@@ -58,7 +58,14 @@ const isThemeInk = (theme, color) =>
  */
 export function resolveInk(color) {
   const theme = getActiveTheme();
+  color = theme.legacyInks?.[String(color).toLowerCase()] ?? color;
   return isThemeInk(theme, color) ? color : theme.defaultInk;
+}
+
+/** Sticky paper color to render with; the original palette maps to the current one. */
+export function resolveTint(color) {
+  color ||= "#ffffff";
+  return getActiveTheme().legacyTints?.[String(color).toLowerCase()] ?? color;
 }
 
 /**
@@ -261,58 +268,4 @@ export function getEffectiveScale() {
   
   // Return combined scale, clamped to reasonable range
   return Math.clamp(baseScale * autoFactor, 0.1, 5.0);
-}
-
-/**
- * Average character width as a fraction of fontSize, per font family, derived from
- * the module's single FONTS list (config.js). Used to estimate how many characters
- * fit on a single wrapped line.
- */
-const FONT_WIDTH_FACTORS = Object.fromEntries(FONTS.map(f => [f.name, f.widthFactor]));
-
-/**
- * Compute how many characters fit inside a note given its rendered dimensions.
- *
- * For photo notes only the caption strip at the bottom counts as usable height.
- * A small floor is enforced so very small notes always show something.
- *
- * @param {string} font
- * @param {string} noteType
- * @param {number} fontSize   Rendered font size in px
- * @param {number} width      Actual note width in world px
- * @param {number} height     Actual note height in world px
- * @returns {number}
- */
-function _computeCharLimit(font, noteType, fontSize, width, height) {
-  const widthFactor = FONT_WIDTH_FACTORS[font] ?? 0.6;
-  const charWidth   = fontSize * widthFactor;
-  const lineHeight  = fontSize * 1.4;
-
-  const usableW = Math.max(width - 20, 0);
-  // Photo notes: text is only the caption strip (~20 % of height, capped 30–70 px)
-  const usableH = noteType === "photo"
-    ? Math.max(Math.min(height * 0.20, 70), 30)
-    : Math.max(height - 60, 0);
-
-  const charsPerLine = Math.floor(usableW / charWidth);
-  const lines        = Math.max(Math.floor(usableH / lineHeight), 1);
-  return Math.max(charsPerLine * lines, 20);
-}
-
-/**
- * Truncate text so it fits inside the note's rendered area.
- * Uses a geometric estimate based on actual note dimensions rather than
- * fixed per-font constants, so scaled notes automatically get more characters.
- *
- * @param {string} text
- * @param {string} font
- * @param {string} noteType
- * @param {number} fontSize   Rendered font size in px
- * @param {number} width      Actual note width in world px
- * @param {number} height     Actual note height in world px
- * @returns {string}
- */
-export function truncateText(text, font, noteType, fontSize, width, height) {
-  const charLimit = _computeCharLimit(font, noteType, fontSize, width, height);
-  return text.length <= charLimit ? text : text.slice(0, charLimit).trim() + "...";
 }

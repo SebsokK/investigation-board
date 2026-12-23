@@ -3,6 +3,7 @@ import { getAvailablePinFiles, resolvePinImage, mediaModeOf } from '../utils/hel
 import { collaborativeUpdate } from '../utils/socket-handler.js';
 import { drawAllConnectionLines } from '../canvas/connection-manager.js';
 import { getBoardLayer, boardNotes } from '../canvas/board.js';
+import { fitUpdate, canFit } from '../utils/note-fit.js';
 
 const ApplicationV2 = foundry.applications.api.ApplicationV2;
 const HandlebarsApplicationMixin = foundry.applications.api.HandlebarsApplicationMixin;
@@ -36,6 +37,9 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
   // null   = keep current
   // '#hex' = apply this colour
   #connColor = null;
+
+  // true = resize sticky notes, photos and index cards to their text
+  #fit = false;
 
   // ──────────────────────────────────────────────────────────────────────────────
   // Rendering
@@ -104,6 +108,13 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     connInput?.addEventListener('input', () => {
       if (connCheck?.checked) this.#connColor = connInput.value;
+      this._updatePreview();
+    });
+
+    // ── Note size ─────────────────────────────────────────────────────────────
+    const fitCheck = html.querySelector('#ib-batch-fit');
+    fitCheck?.addEventListener('change', () => {
+      this.#fit = fitCheck.checked;
       this._updatePreview();
     });
 
@@ -185,8 +196,11 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
       ? ` · <strong>${connCount}</strong> connection${connCount !== 1 ? 's' : ''}`
       : '';
 
+    const fittable = targets.filter(n => canFit(n.document.flags[MODULE_ID])).length;
+    const fitPart = this.#fit ? ` · <strong>${fittable}</strong> resized` : '';
+
     el.innerHTML = targets.length
-      ? `Will affect ${nLabel}${pinPart}${connPart}`
+      ? `Will affect ${nLabel}${pinPart}${connPart}${fitPart}`
       : `<em>No notes match this scope.</em>`;
   }
 
@@ -195,7 +209,7 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
   // ──────────────────────────────────────────────────────────────────────────────
 
   async _applyChanges() {
-    if (this.#pinColor === null && this.#connColor === null) {
+    if (this.#pinColor === null && this.#connColor === null && !this.#fit) {
       ui.notifications.warn("Investigation Board: Select at least one change to apply.");
       return;
     }
@@ -210,6 +224,7 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
     const targetIds = new Set(targets.map(n => n.document.id));
     let pinCount = 0;
     let connCount = 0;
+    let fitCount = 0;
 
     // First pass — target notes: pin colour + outgoing connection colour.
     // Updates target independent notes, so fire them concurrently rather than
@@ -231,6 +246,16 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
           update[`flags.${MODULE_ID}.connections`] = conns.map(c => ({ ...c, color: this.#connColor }));
           connCount += conns.length;
         }
+      }
+
+      if (this.#fit && canFit(flags)) {
+        // Fitted with the pin being applied, if any: having one or not changes the size
+        const next = { ...flags, pinColor: this.#pinColor ?? flags.pinColor, autoFit: true };
+        const { x, width, height } = fitUpdate(note.document, next);
+        Object.assign(update, {
+          x, 'shape.width': width, 'shape.height': height, [`flags.${MODULE_ID}.autoFit`]: true,
+        });
+        fitCount++;
       }
 
       if (Object.keys(update).length) firstPassUpdates.push(collaborativeUpdate(note.document.id, update));
@@ -258,6 +283,7 @@ export class BatchEditDialog extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const parts = [];
     if (pinCount)  parts.push(`${pinCount} pin${pinCount !== 1 ? 's' : ''}`);
+    if (fitCount)  parts.push(`${fitCount} note size${fitCount !== 1 ? 's' : ''}`);
     if (connCount) parts.push(`${connCount} connection${connCount !== 1 ? 's' : ''}`);
     ui.notifications.info(`Investigation Board: Updated ${parts.join(' and ')}.`);
     this.close();

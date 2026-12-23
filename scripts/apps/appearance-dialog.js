@@ -1,5 +1,5 @@
-import { MODULE_ID, DEFAULT_PIN_FOLDER, DEFAULT_STAMP_FOLDER, DEFAULT_STAMP_TINT, DEFAULT_BOARD_THEME, FONTS, THEME_ASSETS } from "../config.js";
-import { invalidatePinFilesCache, getActiveTheme } from "../utils/helpers.js";
+import { MODULE_ID, DEFAULT_PIN_FOLDER, DEFAULT_STAMP_FOLDER, DEFAULT_STAMP_TINT, DEFAULT_BOARD_THEME, DEFAULT_CONNECTION_LINE_STYLE, FONTS, THEME_ASSETS } from "../config.js";
+import { invalidatePinFilesCache, getActiveTheme, resolveTint, getDefaultInk } from "../utils/helpers.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -44,8 +44,8 @@ export class AppearanceDialog extends HandlebarsApplicationMixin(ApplicationV2) 
 
   async _prepareContext(options) {
     const currentFont        = game.settings.get(MODULE_ID, "font");
-    const currentNoteColor   = game.settings.get(MODULE_ID, "defaultNoteColor");
-    const currentInkColor    = game.settings.get(MODULE_ID, "defaultInkColor");
+    const currentNoteColor   = resolveTint(game.settings.get(MODULE_ID, "defaultNoteColor"));
+    const currentInkColor    = getDefaultInk();
     const currentPinColor    = game.settings.get(MODULE_ID, "pinColor");
     const currentPinFolder   = game.settings.get(MODULE_ID, "pinImagesFolder") || DEFAULT_PIN_FOLDER;
     const currentStampFolder = game.settings.get(MODULE_ID, "stampImagesFolder") || DEFAULT_STAMP_FOLDER;
@@ -66,6 +66,8 @@ export class AppearanceDialog extends HandlebarsApplicationMixin(ApplicationV2) 
       connectionLineWidth: game.settings.get(MODULE_ID, "connectionLineWidth"),
       boardTheme:          currentBoardTheme,
       connectionLineStyle: currentLineStyle,
+      // Only offered to a world that already uses them, as the way back
+      showThemes: currentBoardTheme !== DEFAULT_BOARD_THEME || currentLineStyle !== DEFAULT_CONNECTION_LINE_STYLE,
 
       // Choices for selects
       fontChoices: Object.entries(FONT_CHOICES).map(([value, label]) => ({

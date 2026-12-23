@@ -1,8 +1,10 @@
 import { MODULE_ID } from "../config.js";
 import { BOARD_LAYER, getBoardLayer } from "./board.js";
-import { resetPinConnectionState, clearConnectionNumbers, requestGlobalRedraw } from "./connection-manager.js";
+import { isInConnectionMode, resetPinConnectionState, clearConnectionNumbers, requestGlobalRedraw } from "./connection-manager.js";
 import { collaborativeCreateMany, collaborativeDelete } from "../utils/socket-handler.js";
-import { createNote, openNoteFilePicker } from "../utils/creation-utils.js";
+import { createNote, getNoteDimensions, openNoteFilePicker } from "../utils/creation-utils.js";
+import { popupMenu } from "../utils/popup-menu.js";
+import { closeInline } from "./inline-editor.js";
 import { BatchEditDialog } from "../apps/batch-edit-dialog.js";
 import { CaseFiles } from "../apps/case-files.js";
 
@@ -12,6 +14,22 @@ const MouseInteractionManager = foundry.canvas.interaction.MouseInteractionManag
 /** Is this Drawing document (or source data) an Investigation Board note? */
 export function isNoteDocument(doc) {
   return !!doc?.flags?.[MODULE_ID]?.type;
+}
+
+const canBrowse = () => game.user.isGM || game.user.can("FILES_BROWSE");
+
+/** A photo starts with its picture; its caption is then written on it. */
+function createPhoto() {
+  if (!canBrowse()) return createNote("photo");
+  const FilePicker = foundry.applications.apps.FilePicker.implementation;
+  new FilePicker({ type: "image", callback: image => createNote("photo", { image }) }).render(true);
+}
+
+/** A menu beside a button of the toolbar. */
+function openToolMenu(name, event, items) {
+  const tool = event?.target?.closest?.("button") ?? document.querySelector(`#scene-controls [data-tool="${name}"]`);
+  const { right = 100, top = 100 } = tool?.getBoundingClientRect() ?? {};
+  popupMenu({ x: right + 6, y: top }, items);
 }
 
 /** Can this user write the note directly (no GM socket round-trip)? */
@@ -76,19 +94,22 @@ export class BoardLayer extends DrawingsLayer {
         interaction: true,
         control: true
       },
-      createStickyNote: button(2, "Create Sticky Note", "fas fa-sticky-note", () => createNote("sticky")),
-      createPhotoNote: button(3, "Create Photo Note", "fa-solid fa-camera-polaroid", () => createNote("photo")),
-      createIndexCard: button(4, "Create Index Card", "fa-regular fa-subtitles", () => createNote("index")),
-      createList: button(4.5, "Create List", "fa-solid fa-list-check", () => createNote("list")),
-      createHandout: button(5, "Create Handout Note", "fas fa-file-image", () => createNote("handout")),
-      createAudioNote: button(6, "Create Audio Note", "fas fa-cassette-tape", () => createNote("media")),
-      createVideoNote: button(7, "Create Video Note", "fas fa-film", () => createNote("media", { mediaMode: "video" })),
-      createPinOnly: button(8, "Create Pin Only", "fas fa-thumbtack", () => createNote("pin")),
-      // Browsing needs FILES_BROWSE; without it the picker can't list anything.
-      notesFromFiles: button(8.5, "Notes from Files", "fa-solid fa-folder-open", () => openNoteFilePicker(),
-        { visible: game.user.isGM || game.user.can("FILES_BROWSE") }),
-      batchEditNotes: button(9, "Batch Edit Notes", "fas fa-layer-group", () => new BatchEditDialog().render(true)),
-      caseFiles: button(10, "Case Files", "fa-solid fa-box-archive", () => CaseFiles.open(), { visible: game.user.isGM })
+      createStickyNote: button(2, "Sticky Note (or double-click the board)", "fas fa-sticky-note", () => createNote("sticky")),
+      createPhotoNote: button(3, "Photo", "fa-solid fa-camera-polaroid", createPhoto),
+      createCard: button(4, "Index Card or List", "fa-solid fa-list-check", event => openToolMenu("createCard", event, [
+        { label: "Index Card", icon: "fa-regular fa-subtitles", onClick: () => createNote("index") },
+        { label: "List", icon: "fa-solid fa-list-check", onClick: () => createNote("list") },
+      ])),
+      moreNotes: button(5, "More", "fa-solid fa-ellipsis", event => openToolMenu("moreNotes", event, [
+        { label: "Handout", icon: "fas fa-file-image", onClick: () => createNote("handout") },
+        { label: "Audio", icon: "fas fa-cassette-tape", onClick: () => createNote("media") },
+        { label: "Video", icon: "fas fa-film", onClick: () => createNote("media", { mediaMode: "video" }) },
+        { label: "Pin", icon: "fas fa-thumbtack", onClick: () => createNote("pin") },
+        // Browsing needs FILES_BROWSE; without it the picker can't list anything.
+        ...(canBrowse() ? [{ label: "Notes from Files", icon: "fa-solid fa-folder-open", onClick: () => openNoteFilePicker() }] : []),
+        { label: "Batch Edit Notes", icon: "fas fa-layer-group", onClick: () => new BatchEditDialog().render(true), separator: true },
+      ])),
+      caseFiles: button(6, "Case Files", "fa-solid fa-box-archive", () => CaseFiles.open(), { visible: game.user.isGM })
     };
     for (const [name, tool] of Object.entries(tools)) tool.name = name;
 
@@ -124,10 +145,31 @@ export class BoardLayer extends DrawingsLayer {
 
   /** @override */
   _deactivate() {
+    closeInline();
     super._deactivate();
     resetPinConnectionState();
     clearConnectionNumbers();
     document.body.classList.remove("investigation-board-mode");
+  }
+
+  /** A click on the bare board deselects, whatever core's "Left-Click to Release" setting. */
+  _onClickLeft(event) {
+    super._onClickLeft(event);
+    if (game.activeTool === "select" && !event.shiftKey && !this.hover && !isInConnectionMode()) this.releaseAll();
+  }
+
+  /** Double-click on the bare board: a sticky note, pinned there. */
+  _onClickLeft2(event) {
+    if (game.activeTool !== "select" || isInConnectionMode()) return super._onClickLeft2(event);
+    const { x, y } = event.interactionData.origin;
+    // A locked note lets clicks through
+    const onNote = this.placeables.some(n => n.visible && n.document.shape.width
+      && x >= n.document.x && x <= n.document.x + n.document.shape.width
+      && y >= n.document.y && y <= n.document.y + n.document.shape.height);
+    if (onNote) return;
+    if (game.paused && !game.user.isGM) return ui.notifications.warn("GAME.PausedWarning", { localize: true });
+    const { width } = getNoteDimensions("sticky");
+    createNote("sticky", { x: Math.round(x - width / 2), y: Math.round(y - 23) });
   }
 
   /** There is no "clear" tool; deleting every note at once isn't offered. */

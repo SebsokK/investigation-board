@@ -1,12 +1,19 @@
-import { MODULE_ID, SOCKET_NAME, VIDEO_EXTENSIONS, DEFAULT_STAMP_TINT, FONTS, DOC_BACKGROUNDS } from "../config.js";
+import { MODULE_ID, SOCKET_NAME, VIDEO_EXTENSIONS, DEFAULT_STAMP_TINT, FONTS, DOC_BACKGROUNDS, fontBoostOf } from "../config.js";
 import { listItems, listStyleOf, toggleListItem, setListItemVisibility } from "../utils/list-note.js";
 import { isBoardActive, getBoardLayer } from "./board.js";
 import { collaborativeUpdate, collaborativeDelete, socket, activeGlobalSounds, activeVideoBroadcasts } from "../utils/socket-handler.js";
-import { truncateText, resolvePinImage, getAvailablePinFiles, pickPinFileForDrawing, resolveStampImage, getAvailableStampFiles, getActiveTheme, resolveInk, openDocument, mediaModeOf } from "../utils/helpers.js";
+import { resolvePinImage, getAvailablePinFiles, pickPinFileForDrawing, resolveStampImage, getAvailableStampFiles, getActiveTheme, resolveInk, resolveTint, openDocument, mediaModeOf } from "../utils/helpers.js";
+import { layoutNote, photoFrameHeight, frameSlices, canFit } from "../utils/note-fit.js";
+import { getPaper, finishOf, seedOf, rng } from "./paper.js";
+import { drawMarks, stripMarks } from "../utils/marks.js";
+import { animate, isMoving, motionEnabled, easeOut, swing } from "./motion.js";
 import { NotePreviewer } from "../apps/note-previewer.js";
+import { afterClick, canEditInline, closeInline, editInline, hasYarn } from "./inline-editor.js";
+import { viewNote } from "./note-bar.js";
+import { keepOnScreen } from "../utils/popup-menu.js";
 import { getEntry, canAddNote, addNotes, similarEntries, attachNotes } from "../utils/case-files.js";
 import { VideoPlayer } from "../apps/video-player.js";
-import { drawAllConnectionLines, beginConnectionFrom, resetPinConnectionState, updateIncomingConnections, isBoardHidden, isInheritedHidden, isUnderVeil } from "./connection-manager.js";
+import { drawAllConnectionLines, requestGlobalRedraw, beginConnectionFrom, endConnectionAt, isInConnectionMode, resetPinConnectionState, updateIncomingConnections, isBoardHidden, isInheritedHidden, isUnderVeil } from "./connection-manager.js";
 
 // v13 namespaced imports
 const Drawing = foundry.canvas.placeables.Drawing;
@@ -67,6 +74,25 @@ function applyCachedBlurFilter(sprite, radius) {
   sprite.filters = [filter];
 }
 
+/**
+ * Sizes a photo or index frame so that only its plain band stretches: the border, header
+ * line and corners keep their proportions. The plane works in texture pixels, scaled.
+ */
+function stretchFrame(plane, texture, noteData, width, height) {
+  const { natural, band: [from, to] } = frameSlices(noteData, width, height);
+  plane.texture = texture;
+  plane.leftWidth = plane.rightWidth = 0;
+  plane.topHeight = texture.height * from;
+  plane.bottomHeight = texture.height * (1 - to);
+  plane.scale.set(width / texture.width, natural / texture.height);
+  plane.width = texture.width;
+  plane.height = height / plane.scale.y;
+  plane._ibSize = { width, height };
+}
+
+/** Most a note leans, in degrees, at the default "Note Tilt". Other types hang straight. */
+const MAX_TILT = { sticky: 4, photo: 4, index: 1.3 };
+
 // A stamp's fill is the stamp tint; its stroke is the tint pushed toward white when
 // the tint is dark, toward black when it's bright, so one of the two always stands
 // out from the note behind it (dark red on a holo panel, neon on white paper).
@@ -105,6 +131,8 @@ export class CustomDrawing extends Drawing {
     this.photoImageSprite = null;
     this.photoMask = null;
     this.stampSprite = null;
+    this.markRings = null;     // red circles around words
+    this._ibPose = null;       // {angle, scale} while an animation moves the note
     // List notes: title/items/markers in one container, a hover band, and the
     // clickable rows (note-local coordinates) from the last layout.
     this.listContainer = null;
@@ -252,6 +280,95 @@ export class CustomDrawing extends Drawing {
     this._applyHandleVisibility();
   }
 
+  /* -------------------------------------------- */
+  /*  Tilt and movement                           */
+  /* -------------------------------------------- */
+
+  _refreshPosition() {
+    super._refreshPosition();
+    this._placeShape();
+  }
+
+  /** Core's own rectangle would show behind lifted corners and torn edges. */
+  _refreshShape() {
+    super._refreshShape();
+    if (canFit(this.document.flags[MODULE_ID]) && getActiveTheme().paper) this.shape.clear();
+  }
+
+  _refreshRotation() {
+    super._refreshRotation();
+    this._placeShape();
+  }
+
+  /**
+   * How much the note leans, in degrees. Only a matter of looks: derived from the id, not
+   * stored. A note turned by hand keeps exactly that angle, and the circuit style joins
+   * notes by their edges, so those stay straight.
+   */
+  _getTilt() {
+    const type = this.document.flags[MODULE_ID]?.type;
+    if (!MAX_TILT[type] || this.document.rotation || this._ibEditing) return 0;
+    if (game.settings.get(MODULE_ID, "connectionLineStyle") === "circuit") return 0;
+    const lean = rng(seedOf(this.document.id) ^ 0x7117)() * 2 - 1;
+    return Math.sign(lean) * (0.25 + 0.75 * Math.abs(lean)) * MAX_TILT[type] * game.settings.get(MODULE_ID, "noteTilt");
+  }
+
+  /** Puts the note at its place, turned around its pin so that pin and yarn don't move. */
+  _placeShape(x = this.document.x, y = this.document.y) {
+    const type = this.document.flags?.[MODULE_ID]?.type;
+    if (!type || type === "pin" || !this.shape || this.shape.destroyed) return;
+    const { width, height } = this.document.shape;
+    const { angle = 0, scale = 1 } = this._ibPose ?? {};
+    const turn = this._getTilt() + angle;
+    const pin = this._getPinPosition(x, y);
+    const dx = (x + width / 2 - pin.x) * scale, dy = (y + height / 2 - pin.y) * scale;
+    const cos = Math.cos(Math.toRadians(turn)), sin = Math.sin(Math.toRadians(turn));
+    this.shape.position.set(pin.x + dx * cos - dy * sin, pin.y + dx * sin + dy * cos);
+    this.shape.angle = this.document.rotation + turn;
+    this.shape.scale.set(scale);
+  }
+
+  /** A new note is put on the board, then pinned. Waits for its first draw. */
+  arrive() {
+    const type = this.document.flags[MODULE_ID]?.type;
+    if (!this._ibDrawn) return void (this._ibArriving = true);
+    this._ibArriving = false;
+    if (type === "pin" || !motionEnabled()) return;
+    const from = this._getTilt() < 0 ? 7 : -7;
+    animate(`note.${this.document.id}`, 700, t => {
+      const fall = Math.min(1, t / 0.4), settle = Math.max(0, (t - 0.4) / 0.6);
+      this._ibPose = t === 1 ? null : {
+        scale: 1 + 0.3 * (1 - easeOut(fall)),
+        angle: from * (1 - easeOut(fall)) + swing(settle, 1.5) * from * -0.4,
+      };
+      this._placeShape();
+      if (t === 1) return requestGlobalRedraw();      // the pin's usual size and opacity
+      const pin = this.pinSprite;
+      if (!pin || pin.destroyed) return;
+      const push = Math.max(0, Math.min(1, (t - 0.25) / 0.2));
+      const size = 40 * (this.document.flags[MODULE_ID].pinScale ?? 1) * (2.4 - 1.4 * easeOut(push));
+      const center = this._getPinPosition();
+      pin.width = pin.height = size;
+      pin.position.set(center.x - size / 2, center.y - size / 2);
+      pin.alpha = push;
+    });
+  }
+
+  /** A moved note swings on its pin. */
+  sway() {
+    const { id, x, rotation, shape } = this.document;
+    const direction = Math.sign(x - (this._ibRestX ?? x)) || 1;
+    this._ibRestX = x;
+    const { type, pinColor } = this.document.flags[MODULE_ID];
+    if (type === "pin" || pinColor === "none" || !this.pinSprite || rotation) return;
+    if (game.settings.get(MODULE_ID, "connectionLineStyle") === "circuit") return;
+    const reach = 9 * Math.min(1, 240 / Math.max(shape.width, shape.height));    // big notes are heavy
+    animate(`note.${id}`, 1000, t => {
+      this._ibPose = t === 1 ? null : { angle: swing(t, 2) * reach * direction };
+      this._placeShape();
+    });
+  }
+
   /**
    * Hides scale and translate handles, leaving only the rotate handle visible.
    * Also hides scale handles when allowScaling is off.
@@ -361,8 +478,16 @@ export class CustomDrawing extends Drawing {
     return result;
   }
 
+  /** While a yarn is being drawn, a click ends it on this note. */
+  _onClickLeft(event) {
+    if (!this.document.flags?.[MODULE_ID]?.type || !isInConnectionMode()) return super._onClickLeft(event);
+    event.stopPropagation();
+    endConnectionAt(this);
+    return false;
+  }
+
   /**
-   * Override double-click to open the larger preview instead of the edit sheet.
+   * Double-click: write on the note. Those without text of their own are opened instead.
    */
   _onClickLeft2(event) {
     // A double-click on a list item doesn't tick it (see _onUnclickLeft)
@@ -372,12 +497,9 @@ export class CustomDrawing extends Drawing {
     const noteData = this.document.flags?.[MODULE_ID];
     if (noteData?.type === "pin") return;
     if (noteData?.type) {
-      // Route video media notes to VideoPlayer, everything else to NotePreviewer
-      if (noteData.type === "media" && mediaModeOf(noteData) === "video" && noteData.videoPath) {
-        new VideoPlayer(this.document).render(true);
-      } else {
-        new NotePreviewer(this.document).render(true);
-      }
+      event.stopPropagation();     // or the board takes it for a click beside the note
+      if (isBoardActive() && canEditInline(noteData)) afterClick(() => editInline(this));
+      else viewNote(this.document);
       return;
     }
     return super._onClickLeft2(event);
@@ -414,6 +536,9 @@ export class CustomDrawing extends Drawing {
   async _showContextMenu(event) {
     const noteData = this.document.flags?.[MODULE_ID];
     if (!noteData) return;
+    closeInline();
+    // The buttons above the selected note go with its menu
+    if (!this.controlled && isBoardActive()) this.control({ releaseOthers: true });
     // List notes: the item right-clicked, if any (for Hide / Date only / Reveal)
     const listRow = noteData.type === "list" ? this._listRowAt(event.global) : null;
 
@@ -434,8 +559,9 @@ export class CustomDrawing extends Drawing {
     const cos = Math.cos(-noteRot);
     const sin = Math.sin(-noteRot);
     const clamp = (v, half) => Math.max(-half * 0.8, Math.min(half * 0.8, v));
-    const stampOffsetX = clamp(dx * cos - dy * sin, noteW / 2);
-    const stampOffsetY = clamp(dx * sin + dy * cos, noteH / 2);
+    // Opened from the bar: stamps go in the middle
+    const stampOffsetX = event.fromBar ? 0 : clamp(dx * cos - dy * sin, noteW / 2);
+    const stampOffsetY = event.fromBar ? 0 : clamp(dx * sin + dy * cos, noteH / 2);
 
     // Remove any existing custom context menus
     document.querySelectorAll('.ib-context-menu').forEach(el => el.remove());
@@ -530,7 +656,7 @@ export class CustomDrawing extends Drawing {
         connections.forEach((conn, i) => {
           const targetDrawing = getBoardLayer()?.get(conn.targetId);
           const targetFlags = targetDrawing?.document.flags[MODULE_ID];
-          const rawText = (targetFlags?.text || targetFlags?.title || '')
+          const rawText = stripMarks(targetFlags?.text || targetFlags?.title || '')
             .replace(/<[^>]*>/g, '').trim();
           const targetLabel = rawText.slice(0, 22) || `Note (${conn.targetId.slice(0, 6)}…)`;
 
@@ -694,6 +820,7 @@ export class CustomDrawing extends Drawing {
       menu.appendChild(deleteOption);
 
       document.body.appendChild(menu);
+      keepOnScreen(menu);
       const closeMenu = (e) => {
         if (!menu.contains(e.target)) {
           menu.remove();
@@ -709,7 +836,7 @@ export class CustomDrawing extends Drawing {
     }
 
     const editOption = document.createElement('div');
-    editOption.innerHTML = '<i class="fas fa-edit"></i> Edit';
+    editOption.innerHTML = '<i class="fas fa-sliders"></i> All Settings';
     editOption.classList.add('ib-context-menu-item');
     editOption.onclick = (e) => {
       e.stopPropagation();
@@ -823,19 +950,6 @@ export class CustomDrawing extends Drawing {
       }
     }
 
-    const viewOption = document.createElement('div');
-    viewOption.innerHTML = '<i class="fas fa-magnifying-glass"></i> View';
-    viewOption.classList.add('ib-context-menu-item');
-    viewOption.onclick = (e) => {
-      e.stopPropagation();
-      if (isVideoMedia) {
-        new VideoPlayer(this.document).render(true);
-      } else {
-        new NotePreviewer(this.document).render(true);
-      }
-      menu.remove();
-    };
-
     const removeConnectionsOption = document.createElement('div');
     removeConnectionsOption.innerHTML = '<i class="fas fa-cut"></i> Remove Connections';
     removeConnectionsOption.classList.add('ib-context-menu-item');
@@ -866,7 +980,6 @@ export class CustomDrawing extends Drawing {
     };
 
     menu.appendChild(editOption);
-    menu.appendChild(viewOption);
 
     // List notes: add an item for everyone; the GM hides / reveals the item clicked
     if (noteData.type === "list") {
@@ -905,19 +1018,6 @@ export class CustomDrawing extends Drawing {
     }
 
     if (game.user.isGM) {
-      const isHidden = this.document.hidden;
-      const toggleVisOption = document.createElement('div');
-      toggleVisOption.innerHTML = isHidden
-        ? '<i class="fas fa-eye"></i> Reveal to Players'
-        : '<i class="fas fa-eye-slash"></i> Hide from Players';
-      toggleVisOption.classList.add('ib-context-menu-item');
-      toggleVisOption.onclick = async (e) => {
-        e.stopPropagation();
-        menu.remove();
-        await this.document.update({ hidden: !isHidden });
-      };
-      menu.appendChild(toggleVisOption);
-
       // A note made before its asset was in Case Files: put it in (with the other
       // selected notes, when this one is selected), so it reveals with its entry.
       // A note with no source but the same picture as an entry (e.g. a "???" photo whose
@@ -1094,9 +1194,10 @@ export class CustomDrawing extends Drawing {
       menu.appendChild(stampItem);
     }
 
-    menu.appendChild(removeConnectionsOption);
+    if (hasYarn(this.document)) menu.appendChild(removeConnectionsOption);
     menu.appendChild(deleteOption);
     document.body.appendChild(menu);
+    keepOnScreen(menu);
 
     // Close menu when clicking elsewhere or scrolling
     const closeMenu = (e) => {
@@ -1140,6 +1241,9 @@ export class CustomDrawing extends Drawing {
 
     await this._updateSprites();
     import("./connection-manager.js").then(m => m.requestGlobalRedraw());
+    this._ibDrawn = true;
+    this._ibRestX = this.document.x;
+    if (this._ibArriving) this.arrive();
     return this;
   }
 
@@ -1337,8 +1441,11 @@ export class CustomDrawing extends Drawing {
     // A note whose type changed in place (the photo ↔ handout frame swap) rebuilds its
     // sprites from scratch: each layout reuses whatever sprites it finds, so leftovers
     // would keep the old layout's shadow and stacking (a polaroid drawn over its photo).
-    if (this._ibLayoutType && this._ibLayoutType !== noteData.type) {
-      for (const key of ["bgShadow", "bgSprite", "photoImageSprite", "photoMask", "noteText", "stampSprite"]) {
+    // The same goes for a theme change between made paper and frame art.
+    const paperColors = canFit(noteData) ? getActiveTheme().paper : null;
+    const layoutType = noteData.type + (paperColors ? ":paper" : "");
+    if (this._ibLayoutType && this._ibLayoutType !== layoutType) {
+      for (const key of ["bgShadow", "bgSprite", "photoImageSprite", "photoMask", "noteText", "markRings", "stampSprite"]) {
         const sprite = this[key];
         if (!sprite) continue;
         sprite.parent?.removeChild(sprite);
@@ -1346,7 +1453,7 @@ export class CustomDrawing extends Drawing {
         this[key] = null;
       }
     }
-    this._ibLayoutType = noteData.type;
+    this._ibLayoutType = layoutType;
 
     // Destroy document-only sprites when the note is no longer a document note
     if (noteData.type !== "document") {
@@ -1456,7 +1563,7 @@ export class CustomDrawing extends Drawing {
         const font = noteData.font || game.settings.get(MODULE_ID, "font");
         const defaultFontSize = isVideoDisplay ? 25 : 18;
         const baseFontSize = noteData.fontSize ?? defaultFontSize;
-        const fontBoost = font === "Caveat" ? 1.6 : 1.0;
+        const fontBoost = fontBoostOf(font);
         const fontSize = (drawingWidth / 400) * baseFontSize * fontBoost;
 
         // Label geometry: VHS label is wider and sits higher than a cassette label
@@ -1797,25 +1904,37 @@ export class CustomDrawing extends Drawing {
                   : isIndex ? themeBackgrounds.index
                   : themeBackgrounds.sticky;
     
+    // Text: the note is sized to it, or it is made to fit the note (see note-fit.js)
+    const layout = layoutNote(noteData, width, height);
+
+    const stretched = !paperColors && (isPhoto || isIndex);
+    const newBackground = () => stretched
+      ? new PIXI.NineSlicePlane(PIXI.Texture.EMPTY)
+      : new PIXI.Sprite();
+
     if (!this.bgSprite) {
-      this.bgSprite = new PIXI.Sprite();
+      this.bgSprite = newBackground();
       this.shape.addChild(this.bgSprite);
     }
 
     // --- Background Shadow ---
     if (!this.bgShadow) {
-      this.bgShadow = new PIXI.Sprite();
+      this.bgShadow = newBackground();
       this.shape.addChildAt(this.bgShadow, 0); // Behind the background
     }
     
-    try {
+    if (paperColors) this._drawPaper(noteData, paperColors, width, height, layout);
+    else try {
       const texture = await PIXI.Assets.load(bgImage);
       if (texture) {
         // Update shadow
         if (this.bgShadow && !this.bgShadow.destroyed) {
-          this.bgShadow.texture = texture;
-          this.bgShadow.width = width;
-          this.bgShadow.height = height;
+          if (stretched) stretchFrame(this.bgShadow, texture, noteData, width, height);
+          else {
+            this.bgShadow.texture = texture;
+            this.bgShadow.width = width;
+            this.bgShadow.height = height;
+          }
           try { this.bgShadow.tint = 0x000000; } catch(e) {}
           this.bgShadow.alpha = 0.4;
           this.bgShadow.position.set(6, 6);
@@ -1823,13 +1942,16 @@ export class CustomDrawing extends Drawing {
         }
 
         if (this.bgSprite && !this.bgSprite.destroyed) {
-          this.bgSprite.texture = texture;
-          this.bgSprite.width = width;
-          this.bgSprite.height = height;
+          if (stretched) stretchFrame(this.bgSprite, texture, noteData, width, height);
+          else {
+            this.bgSprite.texture = texture;
+            this.bgSprite.width = width;
+            this.bgSprite.height = height;
+          }
 
           // Apply tint for sticky notes
           if (noteData.type === "sticky") {
-            const tintColor = noteData.tint || "#ffffff";
+            const tintColor = resolveTint(noteData.tint);
             try {
               this.bgSprite.tint = tintColor;
             } catch (e) {
@@ -1860,11 +1982,13 @@ export class CustomDrawing extends Drawing {
         if (texture && this.photoImageSprite && !this.photoImageSprite.destroyed) {
           this.photoImageSprite.texture = texture;
           
-          // Calculate available frame space inside the polaroid
+          // Calculate available frame space inside the polaroid (without the extra strip
+          // a long caption adds below it)
+          const polaroidHeight = photoFrameHeight(noteData, width, height);
           const widthOffset = width * 0.13333;
-          const heightOffset = height * 0.30246;
+          const heightOffset = polaroidHeight * 0.30246;
           const frameWidth = width - widthOffset;
-          const frameHeight = height - heightOffset;
+          const frameHeight = polaroidHeight - heightOffset;
 
           // Use center-top positioning logic
           const textureRatio = texture.width / texture.height;
@@ -1920,46 +2044,72 @@ export class CustomDrawing extends Drawing {
     // --- Pin Handling (managed by updatePins, just load texture here) ---
     await this._loadPinTexture(noteData);
 
-    // Default text layout.
-    // Font size is anchored to the settings-based note width, NOT the document shape width.
-    // This means scaling the note frame (via the scale handle) gives more text area without
-    // changing the character size — the user controls size explicitly via the edit panel.
-    const settingsWidth = isPhoto
-      ? game.settings.get(MODULE_ID, "photoNoteWidth")
-      : isIndex
-        ? game.settings.get(MODULE_ID, "indexNoteWidth") || 600
-        : game.settings.get(MODULE_ID, "stickyNoteWidth");
-
-    const font = noteData.font || game.settings.get(MODULE_ID, "font");
-    const defaultFontSize = isIndex ? 9 : game.settings.get(MODULE_ID, "baseFontSize");
-    const baseFontSize = noteData.fontSize || defaultFontSize;
-    const fontBoost = font === "Caveat" ? 1.6 : 1.0;
-    const fontSize = (settingsWidth / 200) * baseFontSize * fontBoost;
-    const textStyle = new PIXI.TextStyle({
-      fontFamily: font,
-      fontSize: fontSize,
-      fill: resolveInk(noteData.textColor),
-      wordWrap: true,
-      wordWrapWidth: width - 2, // Uses document shape width — scaling adds more wrap space
-      align: "center",
-    });
-    const truncatedText = truncateText(noteData.text || "Default Text", font, noteData.type, fontSize, width, height);
     if (!this.noteText || this.noteText.destroyed) {
-      this.noteText = new PIXI.Text(truncatedText, textStyle);
-      this.noteText.anchor.set(0.5);
+      this.noteText = new PIXI.Text(layout.text, layout.style);
       this.shape.addChild(this.noteText);
     } else {
-      this.noteText.anchor.set(0.5); // reset in case this sprite was previously used by a document note
-      this.noteText.style = textStyle;
-      this.noteText.text = truncatedText;
+      this.noteText.style = layout.style;
+      this.noteText.text = layout.text;
     }
     if (this.noteText && !this.noteText.destroyed) {
-      // Offset scales with height so caption stays anchored in the white strip at any note size
-      const photoTextOffset = height * (25 / 290);
-      this.noteText.position.set(width / 2, isPhoto ? height - photoTextOffset : height / 2);
+      this.noteText.anchor.set(0.5); // may have been used by a document note before
+      this.noteText.position.set(layout.x, layout.y);
+
+      // Small text on a big map: drawn at 3x so it stays sharp zoomed in, with mipmaps
+      // so it stays smooth zoomed out.
+      this.noteText.resolution = isIndex ? 2 : 3;
+      this.noteText.texture.baseTexture.mipmap = PIXI.MIPMAP_MODES.ON;
     }
+    this._drawMarkRings(layout);
 
     await this._loadStampTexture(noteData);
+  }
+
+  /** Sticky, photo or index card on made paper (see paper.js), with its shadow. */
+  _drawPaper(noteData, colors, width, height, layout) {
+    const { type } = noteData;
+    const seed = seedOf(this.document.id);
+    const finish = finishOf(type, noteData.paper, seed);
+    const ruled = type === "index" || finish === "ruled";
+    const frame = photoFrameHeight(noteData, width, height);
+    const { paper, shadow, pad, shadowPad } = getPaper({
+      type, width, height, finish, seed,
+      tint: type === "sticky" ? resolveTint(noteData.tint) : colors[type],
+      picture: type === "photo"
+        ? { x: width * 0.066665, y: frame * 0.15123, width: width * 0.86667, height: frame * 0.69754 }
+        : null,
+      lines: ruled ? layout.lines : null,
+    });
+    this.bgSprite.texture = paper;
+    this.bgSprite.position.set(-pad, -pad);
+    this.bgSprite.scale.set(1);
+    this.bgSprite._ibSize = { width, height };
+    this.bgShadow.texture = shadow;
+    this.bgShadow.position.set(-shadowPad, -shadowPad);
+    this.bgShadow.scale.set(1);
+  }
+
+  /** Red circles around the marked words; one just added is drawn before your eyes. */
+  _drawMarkRings({ circles, style }) {
+    const key = `marks.${this.document.id}`;
+    const before = this._ibCircles;
+    this._ibCircles = circles;
+    if (!circles.length) {
+      this.markRings?.clear();
+      return;
+    }
+    if (!this.markRings || this.markRings.destroyed) {
+      this.markRings = new PIXI.Graphics();
+      this.shape.addChild(this.markRings);
+    }
+    const draw = progress => drawMarks(this.markRings, this._ibCircles, {
+      color: getActiveTheme().markColor ?? "#ff5c5c",
+      width: Math.max(1.3, style.fontSize * 0.11),
+      seed: seedOf(this.document.id),
+      progress,
+    });
+    if (before && circles.length > before.length) animate(key, 350 + 300 * circles.length, draw);
+    else if (!isMoving(key)) draw(1);
   }
 
   /**
@@ -2010,7 +2160,7 @@ export class CustomDrawing extends Drawing {
           this.bgSprite.texture = texture;
           this.bgSprite.width = W;
           this.bgSprite.height = H;
-          this.bgSprite.tint = 0xFFFFFF;
+          this.bgSprite.tint = getActiveTheme().paper?.index ?? 0xFFFFFF;   // same stock as the cards
         }
       }
     } catch (err) {
@@ -2038,7 +2188,7 @@ export class CustomDrawing extends Drawing {
     // Same size scale as index cards: anchored to the index width setting, not the
     // note's own width, so scaling the note gives room without changing the text size.
     const refW = game.settings.get(MODULE_ID, "indexNoteWidth") || 600;
-    const fontBoost = font === "Caveat" ? 1.6 : 1.0;
+    const fontBoost = fontBoostOf(font);
     const nominal = (refW / 200) * (noteData.fontSize || 9) * fontBoost;
 
     const marginX = Math.round(W * 0.05);

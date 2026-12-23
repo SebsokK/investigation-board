@@ -103,8 +103,16 @@ export const registerSettings = function() {
     scope: "world",
     config: false,
     type: String,
-    default: "Rock Salt",
+    default: "Kalam",
     onChange: () => refreshAllDrawings()
+  });
+
+  // Whether this world's Rock Salt notes were moved to Kalam (see migrateFont in main.js)
+  game.settings.register(MODULE_ID, "fontMigrated", {
+    scope: "world",
+    config: false,
+    type: Boolean,
+    default: false
   });
 
   game.settings.register(MODULE_ID, "baseFontSize", {
@@ -112,7 +120,7 @@ export const registerSettings = function() {
     scope: "world",
     config: false,
     type: Number,
-    default: 16,
+    default: 11,
     onChange: () => refreshAllDrawings()
   });
 
@@ -193,6 +201,27 @@ export const registerSettings = function() {
     type: String,
     default: DEFAULT_CONNECTION_LINE_STYLE,
     onChange: () => refreshAllDrawings()
+  });
+
+  // -------------------------------------------------------------------------
+  // Look
+  // -------------------------------------------------------------------------
+  game.settings.register(MODULE_ID, "noteTilt", {
+    name: "Note Tilt",
+    hint: "How crooked notes hang from their pin: 0 is straight. Notes rotated by hand, lists and documents are not tilted.",
+    scope: "world",
+    config: true,
+    type: new foundry.data.fields.NumberField({ required: true, nullable: false, min: 0, max: 2, step: 0.25, initial: 1 }),
+    onChange: () => refreshAllDrawings()
+  });
+
+  game.settings.register(MODULE_ID, "animations", {
+    name: "Board Animations",
+    hint: "Notes being pinned, swinging when moved, strings pulled tight, words being circled. Only for you.",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: true
   });
 
   // -------------------------------------------------------------------------

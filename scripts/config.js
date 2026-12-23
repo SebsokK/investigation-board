@@ -55,8 +55,10 @@ export const LIST_STYLES = {
  * rendering for where this gets called.
  */
 export const FONTS = [
+  { name: "Kalam",                widthFactor: 0.50, custom: true, file: "kalam.ttf", boost: 1.25 },
+  { name: "Gochi Hand",           widthFactor: 0.48, custom: true, file: "gochi_hand.ttf", boost: 1.3 },
   { name: "Rock Salt",            widthFactor: 0.72, custom: true, file: "rock_salt.ttf" },
-  { name: "Caveat",               widthFactor: 0.50, custom: true, file: "caveat.ttf" },
+  { name: "Caveat",               widthFactor: 0.50, custom: true, file: "caveat.ttf", boost: 1.6 },
   { name: "Courier New",          widthFactor: 0.60, custom: false },
   { name: "Times New Roman",      widthFactor: 0.55, custom: false },
   { name: "Signika",              widthFactor: 0.55, custom: false },
@@ -67,23 +69,49 @@ export const FONTS = [
   { name: "Share Tech Mono",      widthFactor: 0.60, custom: true, file: "sharetechmono.ttf" },
 ];
 
+/** Fonts drawn small for their size are enlarged by `boost`, so that a size setting looks alike in all. */
+export const fontBoostOf = name => FONTS.find(f => f.name === name)?.boost ?? 1;
+
 /** Bundled custom webfonts that need explicit document.fonts.load() force-loading. */
 export const MODULE_FONTS = FONTS.filter(f => f.custom).map(f => f.name);
 
+// Paper stocks rather than pure hues. They multiply note_white.webp (a light grey), so
+// a note comes out slightly darker than the value here.
 export const STICKY_TINTS = {
-  white: '#ffffff',
-  lightRed: '#ffcccc',
-  blue: '#99ccff',
-  green: '#99ff99',
-  yellow: '#ffff99',
-  orange: '#ffcc99',
+  ivory: '#fbf3e0',
+  straw: '#f2d58a',
+  clay: '#ebc1a6',
+  rose: '#dfc0c6',
+  sage: '#c5d1ae',
+  slate: '#b4c8d4',
+  kraft: '#dcc5a0',
 };
 
 export const INK_COLORS = {
-  black: '#000000',
-  red: '#cc0000',
-  green: '#006600',
-  blue: '#0000cc',
+  sepia: '#2e2823',
+  oxblood: '#741c17',
+  forest: '#24402c',
+  indigo: '#203a5e',
+};
+
+/**
+ * Colors of the original classic palette → their replacement. Applied when a note is
+ * drawn or edited (resolveTint/resolveInk), so boards made before the change follow it
+ * without their data being rewritten.
+ */
+export const LEGACY_TINTS = {
+  '#ffffff': STICKY_TINTS.ivory,
+  '#ffcccc': STICKY_TINTS.rose,
+  '#99ccff': STICKY_TINTS.slate,
+  '#99ff99': STICKY_TINTS.sage,
+  '#ffff99': STICKY_TINTS.straw,
+  '#ffcc99': STICKY_TINTS.clay,
+};
+export const LEGACY_INKS = {
+  '#000000': INK_COLORS.sepia,
+  '#cc0000': INK_COLORS.oxblood,
+  '#006600': INK_COLORS.forest,
+  '#0000cc': INK_COLORS.indigo,
 };
 
 // Media note — canvas sprite images
@@ -144,8 +172,15 @@ export const THEME_ASSETS = {
     videoImages: VIDEO_IMAGES.map(f => `modules/investigation-board/assets/${f}`),
     stickyTints: STICKY_TINTS,
     inkColors: INK_COLORS,
-    defaultInk: '#000000',
-    defaultFont: 'Rock Salt',
+    legacyTints: LEGACY_TINTS,
+    legacyInks: LEGACY_INKS,
+    photoInset: 0.031,
+    // Stickies, photos and index cards are drawn on paper made in canvas/paper.js
+    // (not noteBackgrounds, which the preview window still uses)
+    paper: { photo: '#f4f0e6', index: '#f6f0e0' },
+    markColor: '#b8231c',
+    defaultInk: INK_COLORS.sepia,
+    defaultFont: 'Kalam',
   },
   scifi: {
     label: 'Sci-Fi (Holo)',
@@ -154,6 +189,9 @@ export const THEME_ASSETS = {
       photo: 'modules/investigation-board/assets/themes/scifi/photo_frame.webp',
       index: 'modules/investigation-board/assets/themes/scifi/note_index.webp',
     },
+    // Room under a long photo caption, as a share of the frame's height: clears the
+    // label and border at the bottom of the art.
+    photoInset: 0.1,
     docBackgrounds: {
       parchment: {
         label: 'Terminal',

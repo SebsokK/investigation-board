@@ -1,3 +1,4 @@
+import { fitOnCreate, fitOnUpdate } from "./utils/note-fit.js";
 import { MODULE_ID, SOCKET_NAME, MODULE_FONTS } from "./config.js";
 import { registerBoardLayer } from "./canvas/board-layer.js";
 import { isBoardActive, boardNotes, getBoardLayer } from "./canvas/board.js";
@@ -5,6 +6,7 @@ import { registerSettings } from "./settings.js";
 import { CustomDrawing } from "./canvas/custom-drawing.js";
 import { CustomDrawingSheet } from "./apps/drawing-sheet.js";
 import {
+  bounceYarns,
   requestGlobalRedraw,
   cleanupConnectionLines,
   resetPinConnectionState,
@@ -15,6 +17,8 @@ import {
   isInAnchorOrRewireDrag,
   cancelAnchorOrRewireDrag
 } from "./canvas/connection-manager.js";
+import { canEditInline, startNewNote, registerInlineEditor } from "./canvas/inline-editor.js";
+import { registerNoteBar } from "./canvas/note-bar.js";
 import { initSocket, socket, collaborativeUpdate } from "./utils/socket-handler.js";
 import { CASE_ENTRY_DRAG } from "./apps/case-files.js";
 import { registerCaseHooks, reconcileCaseFiles, getEntry, findEntryBySource, attachNotes } from "./utils/case-files.js";
@@ -271,6 +275,8 @@ Hooks.once("init", () => {
   registerSettings();
   registerCaseHooks();
   registerJournalClues();
+  registerInlineEditor(); // writing directly on a note
+  registerNoteBar();      // buttons above the selected note
   registerTips();         // delayed, above-the-element tooltips (data-ib-tip)
   registerRevelation();   // revelation maps: veil, illustrations, what players can see
   registerMapsHooks();    // Case Files Scenes / Alternate Realities tabs live refresh
@@ -307,6 +313,26 @@ Hooks.once("init", () => {
 });
 
 // Hook to initialize socket for collaborative editing
+/**
+ * Once per world: notes in Rock Salt, the former default (every saved note holds its font's
+ * name), change to Kalam. It stays in the font list for notes that are set to it later.
+ */
+async function migrateFont() {
+  if (game.settings.get(MODULE_ID, "fontMigrated")) return;
+  if (game.settings.get(MODULE_ID, "boardTheme") === "classic") {
+    if (game.settings.get(MODULE_ID, "font") === "Rock Salt") await game.settings.set(MODULE_ID, "font", "Kalam");
+    for (const scene of game.scenes) {
+      const notes = scene.drawings.filter(d => d.flags[MODULE_ID]?.font === "Rock Salt");
+      const toUpdate = list => list.map(d => ({ _id: d.id, [`flags.${MODULE_ID}.font`]: "Kalam" }));
+      // Only notes already fitted to their text change size
+      const [kept, fitted] = notes.partition(d => d.flags[MODULE_ID].autoFit === true);
+      if (fitted.length) await scene.updateEmbeddedDocuments("Drawing", toUpdate(fitted));
+      if (kept.length) await scene.updateEmbeddedDocuments("Drawing", toUpdate(kept), { ibKeepSize: true });
+    }
+  }
+  await game.settings.set(MODULE_ID, "fontMigrated", true);
+}
+
 Hooks.once("ready", async () => {
   // Force-load module fonts so PIXI.Text can use them before the canvas renders.
   // CSS @font-face fonts load asynchronously — without this, PIXI falls back to
@@ -314,6 +340,7 @@ Hooks.once("ready", async () => {
   await Promise.all(MODULE_FONTS.map(f => document.fonts.load(`16px "${f}"`).catch(() => {})));
 
   initSocket();
+  if (game.user.isActiveGM) migrateFont().catch(err => console.error("Investigation Board: font migration failed", err));
 
   // defaultInkColor is client-scoped and only follows a theme change on clients that were
   // online then; a stale one (e.g. Sci-Fi's white ink on Classic) is reset to the theme's.
@@ -500,14 +527,20 @@ Hooks.on("preCreateDrawing", (drawing, data, options, userId) => {
     // 2. Suppress the auto-open sheet behavior
     options.skipAutoOpen = true;
   }
+
+  // A note made with our tools starts at the size of its text (a pasted or imported
+  // one keeps the size it has)
+  if (options.ibCreation) fitOnCreate(drawing);
 });
 
 
-// Opens the edit dialog for whoever created the note
+// Lets whoever created the note write on it, or opens its edit dialog
 Hooks.on("createDrawing", (drawing, options, userId) => {
   // Check if this is an investigation board note
   const noteData = drawing.flags[MODULE_ID];
   if (!noteData) return;
+
+  getBoardLayer()?.get(drawing.id)?.arrive?.();
 
   // Determine who should see the sheet: either the direct userId or the original requester via socket
   const requesterId = options.ibRequestingUser || userId;
@@ -517,7 +550,8 @@ Hooks.on("createDrawing", (drawing, options, userId) => {
     setTimeout(() => {
       // Calculate screen position to place dialog below the note
       const drawingObject = getBoardLayer()?.get(drawing.id);
-      if (drawingObject) {
+      if (drawingObject && isBoardActive() && canEditInline(noteData)) startNewNote(drawing);
+      else if (drawingObject) {
         const bounds = drawingObject.getBounds();
         // bounds are in screen coordinates (pixels)
         const top = bounds.bottom + 20; // 20px padding below the note
@@ -550,10 +584,11 @@ Hooks.on("preUpdateDrawing", (drawing, changes, options, userId) => {
 
   // If user is GM or has owner permission, allow normal update
   if (game.user.isGM || drawing.testUserPermission(game.user, "OWNER")) {
+    fitOnUpdate(drawing, changes, options);
     return true;
   }
 
-  // User doesn't have permission - route through socket
+  // User doesn't have permission - route through socket (the GM's client fits the note)
   if (socket) {
     socket.emit(SOCKET_NAME, {
       action: "updateDrawing",
@@ -607,7 +642,9 @@ Hooks.on("updateDrawing", async (drawing, changes, options, userId) => {
       const docH = drawing.shape.height;
       // bgSprite covers sticky/photo/index; photoImageSprite covers handout/media
       const sprite = placeable.bgSprite ?? placeable.photoImageSprite;
-      if (sprite && (Math.abs(sprite.width - docW) > 5 || Math.abs(sprite.height - docH) > 5)) {
+      // Stretched frames (photo, index) keep the size they were drawn at in _ibSize
+      const drawn = sprite?._ibSize ?? sprite;
+      if (drawn && (Math.abs(drawn.width - docW) > 5 || Math.abs(drawn.height - docH) > 5)) {
         needsRefresh = true;
       }
     }
@@ -627,6 +664,12 @@ Hooks.on("updateDrawing", async (drawing, changes, options, userId) => {
         if (videoApp) videoApp.render();
       }
     }
+  }
+
+  // A move (a new size alone also shifts x, to keep the pin in place)
+  if (placeable && !shapeChanged && (changes.x !== undefined || changes.y !== undefined)) {
+    placeable.sway?.();
+    bounceYarns(drawing.id);
   }
 
   // Redraw connection lines when position, shape, or connections change

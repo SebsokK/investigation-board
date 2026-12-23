@@ -1,8 +1,9 @@
-import { MODULE_ID, SOCKET_NAME, DOC_BACKGROUNDS } from "../config.js";
+import { MODULE_ID, SOCKET_NAME, DOC_BACKGROUNDS, fontBoostOf } from "../config.js";
 import { listItems, listStyleOf, toggleListItem, setListItemVisibility, nextListVisibility } from "../utils/list-note.js";
 import { socket, activeGlobalSounds, collaborativeUpdate } from "../utils/socket-handler.js";
 import { applyTapeEffectToElement, applyTapeEffectToSound } from "../utils/audio-utils.js";
-import { getActiveTheme, resolveInk, openDocument, mediaModeOf } from "../utils/helpers.js";
+import { markedHTML } from "../utils/marks.js";
+import { getActiveTheme, resolveInk, resolveTint, openDocument, mediaModeOf } from "../utils/helpers.js";
 
 // v13 namespaced imports
 const ApplicationV2 = foundry.applications.api.ApplicationV2;
@@ -48,8 +49,8 @@ export class NotePreviewer extends HandlebarsApplicationMixin(ApplicationV2) {
     const noteData = this.document.flags[MODULE_ID];
     const noteType = noteData?.type || "sticky";
     
-    // Use the note's font or fall back to Rock Salt
-    const font = noteData?.font || "Rock Salt";
+    // Use the note's font or fall back to the default one
+    const font = noteData?.font || game.settings.get(MODULE_ID, "font");
     const fontClass = font.toLowerCase().replace(/\s+/g, '-');
 
     // Determine the frame path for photo notes or background for others
@@ -71,7 +72,7 @@ export class NotePreviewer extends HandlebarsApplicationMixin(ApplicationV2) {
     const isGlobalActive = !!(audioPath && activeGlobalSounds.has(audioPath) && activeGlobalSounds.get(audioPath).playing);
     this.globalSoundActive = isGlobalActive;
 
-    const fontBoost = font === "Caveat" ? 1.25 : 1.0;
+    const fontBoost = 1 + (fontBoostOf(font) - 1) * 0.4;
 
     // Media label text — same mode detection as the canvas renderer
     const isVideoDisplay = mediaModeOf(noteData) === 'video';
@@ -110,6 +111,7 @@ export class NotePreviewer extends HandlebarsApplicationMixin(ApplicationV2) {
       listFont: noteData?.font || game.settings.get(MODULE_ID, "font"),
       listBackground: isList ? (getActiveTheme().docBackgrounds?.whitepaper ?? DOC_BACKGROUNDS.whitepaper).path : "",
       text: noteData?.text || "",
+      markedText: markedHTML(noteData?.text),
       image: noteData?.image || "modules/investigation-board/assets/placeholder.webp",
       audioPath: audioPath,
       framePath: framePath,
@@ -120,7 +122,7 @@ export class NotePreviewer extends HandlebarsApplicationMixin(ApplicationV2) {
       // Computed here, not with (or …) in the template: some systems (City of Mist)
       // replace the global `or` helper with one that reads only two arguments.
       showImagePreview: ["photo", "handout", "media"].includes(noteType),
-      tint: noteData?.tint || "#ffffff",
+      tint: resolveTint(noteData?.tint),
       textColor: resolveInk(noteData?.textColor),
       isVideoDisplay: isVideoDisplay,
       mediaLabelFontSize: mediaLabelFontSize,
@@ -364,7 +366,16 @@ export class NotePreviewer extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   async _saveInlineText(el) {
+    // Circled words get their markup back while the text is read
+    const markup = [];
+    for (const span of el.querySelectorAll(".ib-circled")) {
+      if (!span.textContent) continue;
+      markup.push(new Text("(("), new Text("))"));
+      span.prepend(markup.at(-2));
+      span.append(markup.at(-1));
+    }
     const newText = el.innerText;
+    markup.forEach(node => node.remove());
     const field = el.dataset.field;
     const currentText = this.document.flags[MODULE_ID]?.[field] ?? "";
     if (newText === currentText) return;

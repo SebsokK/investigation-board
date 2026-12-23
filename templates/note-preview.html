@@ -10,7 +10,7 @@
                     <div class="photo-frame-text {{fontClass}} ib-editable-text"
                          contenteditable="true"
                          data-field="text"
-                         style="color: {{textColor}};">{{text}}</div>
+                         style="color: {{textColor}};">{{{markedText}}}</div>
                 </div>
             {{else if (eq noteType "media")}}
                 <div class="media-preview-container">
@@ -92,7 +92,7 @@
             <div class="preview-text ib-editable-text"
                  contenteditable="true"
                  data-field="text"
-                 style="font-size: {{previewFontSize}}px; color: {{textColor}};">{{text}}</div>
+                 style="font-size: {{previewFontSize}}px; color: {{textColor}};">{{{markedText}}}</div>
         </div>
     {{/if}}
 
