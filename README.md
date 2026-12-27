@@ -2,7 +2,7 @@
 
 A fork of **[Investigation Board](https://github.com/mordachai/investigation-board)** by Mordachai, a shared clue board for Foundry VTT: everyone at the table creates, moves and connects notes on the scene, while the GM decides what the players have found.
 
-This version is made for boards laid out **straight on a map**, where space is short and text has to stay readable. It is based on v6.2.0 and keeps all of its features.
+This version is made for boards laid out **straight on a map**, where space is short and text has to stay readable. It is based on v6.4.0 and keeps all of its features. Fork versions follow the original's: 6.4.0 here is his 6.4.0 plus the changes below.
 
 <img width="900" alt="Photos, sticky notes and an index card joined by red yarn on a town map" src=".github/readme/fork-board.jpg" />
 
@@ -24,7 +24,7 @@ Tested as GM on Foundry 14.371, not yet with a player account.
 
 ### Write on the board
 
-**Double-click the board** to pin a sticky note there and type. **Double-click a note** to edit its text in place: stickies, photo captions, index cards and lists. Click elsewhere or press **Esc** to save. Zoomed out, the note grows while you write, so you can read it.
+The original lets you double-click the board or a note and type right on it. Here every new sticky note, photo, index card or list starts that way, instead of opening its edit window, and **Esc** saves what you wrote instead of dropping it.
 
 <img width="700" alt="A sticky note being edited in place, with the bar of actions above it" src=".github/readme/fork-write.jpg" />
 
@@ -42,13 +42,11 @@ Sticky notes, photos and index cards take the size of what is written on them. R
 
 - Two handwritten fonts that stay readable when small: **Kalam** (the default) and **Gochi Hand**.
 - Paper textures, lifted corners, a slight tilt around the pin, and softer paper and ink colors.
-- **Red circles**: while writing, select words and click the circle, or type `((like this))`.
 - Short animations when notes arrive or move. The tilt and the animations can be turned off.
 
 ### Also
 
 - The toolbar has six buttons instead of twelve.
-- Finish a yarn by clicking anywhere on the other note, not just on its pin.
 - Notes in Rock Salt, the former default font, change to Kalam once per world.
 - The Sci-Fi theme hasn't been tested with these changes. Its setting only shows in worlds that already use it.
 
@@ -97,7 +95,7 @@ Sticky notes, photos and index cards take the size of what is written on them. R
 - **Scene Regions**: a veil over the scene, lifted one region at a time.
 - **[Alternate Scenes](#alternate-scenes)**: show different versions of the same location to different players.
 - **Macros**: one click turns clues and regions into hotbar macros. Pairs with [Macro Button](https://github.com/mordachai/macro-button).
-- **Write on the board**: double-click a sticky note, photo, index card or list and type right on it. Circle the words that matter with **Ctrl+B**: a pen line, or neon in the Sci-Fi theme.
+- **Write on the board**: double-click a sticky note, photo, index card or list and type right on it. Circle the words that matter with **Ctrl+B**, the circle button above the note, or `((like this))`.
 - **[Text on the scene](#text-on-the-scene)**: give a handout text and tick **Transparent BG**, and only the words show.
 - **Scene levels**: notes stay on the level where they were made, so one level can be your notebook. The GM moves them with right-click → **Levels**.
 - **Journal pages as documents**: right-click a text page → **Text to Document Note**. Long pages split into numbered notes, and unrevealed GM secrets are left out.

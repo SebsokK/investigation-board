@@ -151,6 +151,7 @@ class NoteWriter {
       img.className = "ib-writer-pin";
       img.src = resolvePinImage(this.flags.pinColor);
       img.alt = "";
+      if (this.type === "handout") img.style.top = `${this.doc.shape.height * 0.05}px`;    // see CustomDrawing#_pinAt
       this.sheet.append(img);
     }
 

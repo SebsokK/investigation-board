@@ -4192,6 +4192,7 @@ input.ib-case-group-name {
 }
 
 .ib-note-bar button {
+  transition: none;          /* hidden at once with the bar when a note is dragged */
   display: flex;
   align-items: center;
   justify-content: center;
