@@ -2,7 +2,7 @@
   "id": "investigation-board",
   "title": "Investigation Board (SebsokK fork)",
   "description": "<p>A Foundry VTT module that lets everyone create, edit, and move sticky and photo notes on the scene as collaborative investigation tools.</p>",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "socket": true,
   "persistentStorage": true,
   "authors": [
@@ -68,6 +68,6 @@
   },
   "url": "https://github.com/SebsokK/investigation-board",
   "manifest": "https://github.com/SebsokK/investigation-board/releases/latest/download/module.json",
-  "download": "https://github.com/SebsokK/investigation-board/releases/download/v6.3.0/module.zip",
+  "download": "https://github.com/SebsokK/investigation-board/releases/download/v6.4.0/module.zip",
   "flags": {}
 }

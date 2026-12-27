@@ -1,11 +1,7 @@
-import { MODULE_ID, DEFAULT_PIN_FOLDER, DEFAULT_STAMP_FOLDER, DEFAULT_STAMP_TINT, DEFAULT_BOARD_THEME, DEFAULT_CONNECTION_LINE_STYLE, FONTS, THEME_ASSETS } from "../config.js";
-import { invalidatePinFilesCache, getActiveTheme, resolveTint, getDefaultInk } from "../utils/helpers.js";
+import { MODULE_ID, DEFAULT_PIN_FOLDER, DEFAULT_STAMP_FOLDER, DEFAULT_STAMP_TINT, DEFAULT_BOARD_THEME, DEFAULT_CONNECTION_LINE_STYLE, THEME_ASSETS } from "../config.js";
+import { invalidatePinFilesCache, getActiveTheme, resolveTint, getDefaultInk, fontChoices } from "../utils/helpers.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
-
-// Font select options are name → name (identity label); sourced from the module's
-// single FONTS list (config.js) so it can't drift from the other font-consuming code.
-const FONT_CHOICES = Object.fromEntries(FONTS.map(f => [f.name, f.name]));
 
 const PIN_COLOR_CHOICES = {
   random: "Random",
@@ -70,9 +66,7 @@ export class AppearanceDialog extends HandlebarsApplicationMixin(ApplicationV2) 
       showThemes: currentBoardTheme !== DEFAULT_BOARD_THEME || currentLineStyle !== DEFAULT_CONNECTION_LINE_STYLE,
 
       // Choices for selects
-      fontChoices: Object.entries(FONT_CHOICES).map(([value, label]) => ({
-        value, label, selected: value === currentFont
-      })),
+      fontChoices: fontChoices(currentFont),
       noteColorChoices: Object.entries(getActiveTheme().stickyTints).map(([key, value]) => ({
         value, label: key.charAt(0).toUpperCase() + key.slice(1), selected: value === currentNoteColor
       })),
@@ -138,7 +132,15 @@ export class AppearanceDialog extends HandlebarsApplicationMixin(ApplicationV2) 
       const stampTintInput = html.querySelector('[name="stampTint"]');
       if (stampTintInput && theme.stampTint) stampTintInput.value = theme.stampTint;
       if (lineStyleSelect) lineStyleSelect.value = event.target.value === "scifi" ? "circuit" : "yarn";
-      if (fontSelect && theme.defaultFont) fontSelect.value = theme.defaultFont;
+      if (fontSelect) {
+        // Each theme has its own fonts, so the options change too
+        const choices = fontChoices(theme.defaultFont ?? fontSelect.value, event.target.value);
+        fontSelect.replaceChildren(...choices.map(c => {
+          const option = new Option(c.label, c.value, c.selected, c.selected);
+          option.style.fontFamily = `"${c.value}"`;
+          return option;
+        }));
+      }
       rebuildColorSelect(noteColorSelect, theme.stickyTints, theme.stickyTints.white ?? Object.values(theme.stickyTints)[0]);
       rebuildColorSelect(inkColorSelect, theme.inkColors, theme.defaultInk);
     });

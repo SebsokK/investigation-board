@@ -1,12 +1,11 @@
 import { MODULE_ID } from "../config.js";
 import { getActiveTheme, resolveTint, mediaModeOf } from "../utils/helpers.js";
 import { collaborativeUpdate } from "../utils/socket-handler.js";
-import { canFit } from "../utils/note-fit.js";
 import { NotePreviewer } from "../apps/note-previewer.js";
 import { VideoPlayer } from "../apps/video-player.js";
 import { getBoardLayer, isBoardActive } from "./board.js";
 import { beginConnectionFrom } from "./connection-manager.js";
-import { canEditInline, circleWords, closeInline, editorRect } from "./inline-editor.js";
+import { canWriteOn, circleWords, finishWriting, writerRect } from "./note-writer.js";
 
 /**
  * The row of buttons above the selected note(s): what is used all the time. The rest is in
@@ -74,7 +73,7 @@ function build() {
 
   if (single) {
     const { type } = flags;
-    if (canFit(flags) && canEditInline(flags)) {
+    if (canWriteOn(flags)) {
       bar.append(button("fa-regular fa-circle ib-note-bar-ring", "Circle words", () => circleWords(single)));
     }
     if ((type === "photo" || type === "handout") && (game.user.isGM || game.user.can("FILES_BROWSE"))) {
@@ -82,7 +81,7 @@ function build() {
     }
     if (flags.pinColor !== "none" && game.settings.get(MODULE_ID, "pinColor") !== "none") {
       bar.append(button("fa-solid fa-share-nodes", "Pull a yarn to another note", () => {
-        closeInline();
+        finishWriting();
         beginConnectionFrom(single);
       }));
     }
@@ -97,11 +96,11 @@ function build() {
     const isMedia = flags.type === "media";
     bar.append(
       button(isMedia ? "fa-solid fa-play" : "fa-solid fa-magnifying-glass-plus", isMedia ? "Play" : "View large", () => {
-        closeInline();
+        finishWriting();
         viewNote(single.document);
       }),
       button("fa-solid fa-ellipsis", "More", event => {
-        closeInline();
+        finishWriting();
         const { left, bottom } = event.currentTarget.getBoundingClientRect();
         single._showContextMenu({ nativeEvent: { clientX: left, clientY: bottom + 4 }, fromBar: true });
       }),
@@ -111,7 +110,7 @@ function build() {
 
 /** Bounds of the selected notes on screen. */
 function screenBounds() {
-  const editor = notes.length === 1 ? editorRect(notes[0]) : null;
+  const editor = notes.length === 1 ? writerRect(notes[0]) : null;
   // Written on, a note can be larger than itself; a photo only has its caption covered
   let { left, right, top, bottom } = editor ?? { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   for (const { document: { x, y, shape, rotation } } of notes) {

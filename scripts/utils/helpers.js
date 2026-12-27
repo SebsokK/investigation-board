@@ -1,4 +1,4 @@
-import { MODULE_ID, DEFAULT_PIN_FOLDER, PIN_COLORS, DEFAULT_STAMP_FOLDER, STAMP_IMAGES, THEME_ASSETS, DEFAULT_BOARD_THEME } from "../config.js";
+import { MODULE_ID, DEFAULT_PIN_FOLDER, PIN_COLORS, DEFAULT_STAMP_FOLDER, STAMP_IMAGES, FONTS, THEME_ASSETS, DEFAULT_BOARD_THEME, fontBoostOf } from "../config.js";
 
 // ---------------------------------------------------------------------------
 // Media notes
@@ -44,6 +44,21 @@ export function tapeEffectOn(flags) {
 export function getActiveTheme() {
   const key = game.settings.get(MODULE_ID, "boardTheme") || DEFAULT_BOARD_THEME;
   return THEME_ASSETS[key] || THEME_ASSETS[DEFAULT_BOARD_THEME];
+}
+
+/**
+ * Options for a font <select>: the fonts of the board theme plus the plain ones. `current`
+ * is always listed, so a note keeps a font that belongs to the other theme.
+ * @param {string} current
+ * @param {string} [themeKey]  Defaults to the active theme
+ * @returns {{value: string, label: string, selected: boolean}[]}
+ */
+export function fontChoices(current, themeKey = game.settings.get(MODULE_ID, "boardTheme") || DEFAULT_BOARD_THEME) {
+  const choices = FONTS
+    .filter(f => !f.theme || f.theme === themeKey || f.name === current)
+    .map(f => ({ value: f.name, label: f.label ?? f.name, selected: f.name === current }));
+  if (current && !choices.some(c => c.selected)) choices.unshift({ value: current, label: current, selected: true });
+  return choices;
 }
 
 const isThemeInk = (theme, color) =>
@@ -229,6 +244,36 @@ export function getActorDisplayName(actor) {
 }
 
 /**
+ * Put a context menu on screen at a point, moved back in where it would run off an edge.
+ * Its submenus open to the left when there's no room on the right, and move up to fit.
+ * @param {HTMLElement} menu
+ * @param {number} x
+ * @param {number} y
+ */
+export function showContextMenu(menu, x, y) {
+  const edge = 4;
+  const inside = (start, size, room) => Math.max(edge, Math.min(start, room - size - edge));
+  document.body.appendChild(menu);
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = `${inside(x, width, window.innerWidth)}px`;
+  menu.style.top = `${inside(y, height, window.innerHeight)}px`;
+
+  for (const parent of menu.querySelectorAll(".ib-has-submenu")) {
+    const submenu = parent.querySelector(":scope > .ib-submenu");
+    if (!submenu) continue;
+    // Measured when it opens: the stamps are listed after the menu is on screen
+    parent.addEventListener("mouseenter", () => {
+      submenu.classList.remove("ib-submenu-left");
+      submenu.style.top = "0px";
+      const sub = submenu.getBoundingClientRect();
+      const { left } = parent.getBoundingClientRect();
+      if (sub.right > window.innerWidth - edge && left - sub.width >= edge) submenu.classList.add("ib-submenu-left");
+      submenu.style.top = `${inside(sub.top, sub.height, window.innerHeight) - sub.top}px`;
+    });
+  }
+}
+
+/**
  * Open a document's sheet. Journals and journal pages open the way a click on their
  * @UUID content link does: core routes that click through the document's
  * `_onClickDocumentLink()`, which is where journal modules (e.g. Monk's Enhanced Journal)
@@ -268,4 +313,28 @@ export function getEffectiveScale() {
   
   // Return combined scale, clamped to reasonable range
   return Math.clamp(baseScale * autoFactor, 0.1, 5.0);
+}
+
+/** The picture of a handout that hasn't been given one. */
+export const DEFAULT_HANDOUT_IMAGE = "modules/investigation-board/assets/newhandout.webp";
+
+/**
+ * Text drawn on a handout, straight on the scene. Not `flags.text`: that one is the caption
+ * a photo note keeps while it's shown as a handout, which isn't on the board.
+ */
+export function handoutTextOf(flags) {
+  return flags?.type === "handout" ? String(flags.handoutText ?? "").trimEnd() : "";
+}
+
+/** A handout with "Transparent BG" ticked: only its text is drawn. Without text the picture stays, or the note would vanish. */
+export function isTextOnly(flags) {
+  return !!flags?.transparentBg && !!handoutTextOf(flags).trim();
+}
+
+/** Font, size and ink of a handout's text. */
+export function handoutTextStyle(flags) {
+  const setting = key => game.settings.get(MODULE_ID, key);
+  const fontFamily = flags.font || setting("font");
+  const fontSize = ((setting("stickyNoteWidth") || 200) / 200) * (flags.fontSize || setting("baseFontSize")) * fontBoostOf(fontFamily);
+  return { fontFamily, fontSize, fill: resolveInk(flags.textColor) };
 }

@@ -1,6 +1,6 @@
 import { MODULE_ID, fontBoostOf } from "../config.js";
 import { resolveInk, getActiveTheme } from "./helpers.js";
-import { parseMarks, stripMarks, placeMarks } from "./marks.js";
+import { plainText, centredCircles } from "./circled-words.js";
 
 /**
  * Notes sized to their text.
@@ -44,7 +44,7 @@ const setting = key => game.settings.get(MODULE_ID, key);
 
 export const canFit = flags => FIT_TYPES.includes(flags?.type);
 
-const noteText = flags => stripMarks(flags.text) || " ";
+const noteText = flags => plainText(flags.text) || " ";
 
 /** Text size is tied to the note width in the settings, not to the size of this note. */
 function textSize(flags) {
@@ -211,16 +211,15 @@ export function layoutNote(flags, width, height) {
   }
   const drawn = PIXI.TextMetrics.measureText(text, style);
   const x = width / 2, y = top + room / 2;
-  const left = x - drawn.maxLineWidth / 2, first = y - drawn.height / 2;
-  const { text: plain, marks } = parseMarks(flags.text);
+  const first = y - drawn.height / 2;
   return {
     text, style, x, y,
-    circles: placeMarks(plain, marks, drawn, style).map(c => ({ ...c, x: c.x + left, y: c.y + first })),
+    circles: centredCircles(flags.text, text, style),     // from the centre point
     lines: { first: first + drawn.fontProperties.ascent + style.fontSize * 0.14, step: drawn.lineHeight },
   };
 }
 
-/** Size, margins and type of a note with these flags, for writing on it (inline-editor.js). */
+/** Size, margins and type of a note with these flags, for writing on it (note-writer.js). */
 export function editLayout(flags, width, height) {
   const size = flags.autoFit === false ? { width, height } : fitNote(flags, width);
   let margins;

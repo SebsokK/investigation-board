@@ -54,6 +54,34 @@
   font-style: normal;
 }
 
+@font-face {
+  font-family: 'Kalam';
+  src: url('../assets/fonts/kalam.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Gochi Hand';
+  src: url('../assets/fonts/gochi_hand.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Exo 2';
+  src: url('../assets/fonts/exo2.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Tektur';
+  src: url('../assets/fonts/tektur.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
 .custom-drawing-text {
   font-family: 'Rock Salt', Arial, sans-serif;
   color: #000000; /* Black text */
@@ -763,6 +791,16 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
   position: relative;
 }
 
+/* The current choice, next to a submenu's name */
+.ib-menu-value {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #a3a297;
+}
+
 .ib-submenu {
   display: none;
   position: absolute;
@@ -779,6 +817,25 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
 
 .ib-has-submenu:hover > .ib-submenu {
   display: block;
+}
+
+.ib-submenu {
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}
+
+.ib-submenu.ib-submenu-left {
+  left: auto;
+  right: 100%;
+}
+
+/* A submenu only shows while its parent is hovered: its items keep their own colours */
+.ib-submenu .ib-context-menu-item:not(:hover, .ib-active) {
+  color: #f0f0e0;
+}
+
+.ib-submenu .ib-context-menu-item:not(:hover, .ib-active) i {
+  color: #7a7971;
 }
 
 /* ========================= */
@@ -950,14 +1007,16 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
   left: 10%;
   right: 10%;
   height: 12%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  align-content: center;      /* not flex: circled words are spans, their spaces must stay */
   text-align: center;
   font-size: 1.4em;
   color: #111;
   overflow: hidden;
   line-height: 1.1;
+}
+
+.photo-frame-text:has(.ib-circled) {
+  overflow: visible;
 }
 
 /* Font variants for frame text */
@@ -2063,6 +2122,16 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
   cursor: pointer;
 }
 
+.ib-dialog .color-settings:has(> .ib-effect-label) {
+  flex-wrap: wrap;
+}
+
+.ib-dialog .color-settings > .ib-effect-label {
+  flex: 0 0 auto;
+  margin: 0;
+  white-space: nowrap;
+}
+
 .ib-effect-label input[type='checkbox'] {
   margin: 0;
   cursor: pointer;
@@ -2624,6 +2693,12 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
   border-color: var(--ib-accent-strong);
 }
 
+.ib-batch-edit-content .ib-batch-buttons .ib-batch-apply-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
 .ib-batch-edit-content .ib-batch-buttons .ib-batch-apply-btn:hover {
   background: var(--ib-accent);
 }
@@ -2733,6 +2808,7 @@ body.investigation-board-mode .drawing:not([data-investigation-note='true']) {
   text-align: center;
 }
 .ib-case-empty i { font-size: 32px; }
+.ib-case-empty[hidden] { display: none; }
 
 .ib-case-group {
   border-radius: 4px;
@@ -3955,66 +4031,156 @@ input.ib-case-group-name {
   width: 2em;
 }
 
-/* ── Writing on a note, and the buttons above the selected one ──────────────── */
-
-.ib-inline {
+/* Writing directly on a note (note-writer.js). Sizes are in scene units, scaled by a
+   transform; --ib-writer-px is one screen pixel. The art fills the sheet behind the text,
+   multiplied by the note's colour like its sprite on the canvas. */
+.ib-writer {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 40;
+  z-index: 55;          /* over the canvas, under Foundry's interface and windows */
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   transform-origin: 0 0;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline: calc(2 * var(--ib-writer-px, 1px)) solid var(--ib-writer-accent, #fff);
+  box-shadow: 0 calc(4 * var(--ib-writer-px, 1px)) calc(18 * var(--ib-writer-px, 1px)) rgba(0, 0, 0, 0.55);
 }
 
-.ib-inline textarea,
-.ib-inline input[type="text"] {
+.ib-writer-list {
+  justify-content: flex-start;
+}
+
+.ib-writer-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-size: 100% 100%;
+  background-blend-mode: multiply;
+}
+
+.ib-writer textarea,
+.ib-writer input[type="text"] {
+  flex: 0 0 auto;
   display: block;
   box-sizing: border-box;
   width: 100%;
   min-height: 0;
   margin: 0;
   padding: 0;
-  border: 0;
+  border: none;
   border-radius: 0;
   outline: none;
   box-shadow: none;
-  background: transparent;
+  background: none;
   color: inherit;
+  caret-color: currentColor;
   font: inherit;
   text-align: center;
-  text-shadow: none;
+  text-transform: none;
+  letter-spacing: normal;
   resize: none;
   overflow: hidden;
 }
 
-.ib-inline-list textarea {
+.ib-writer input[type="text"] {
+  height: 1.5em;
+  margin-bottom: 0.27em;
+  font-size: 1.35em;
+}
+
+.ib-writer-list textarea {
   text-align: left;
+  line-height: 1.4;
   overflow-y: auto;
 }
 
-.ib-inline ::placeholder {
-  color: inherit;
-  opacity: 0.45;
+/* A handout's text has no paper: it's drawn over its picture if there's one */
+.ib-writer-handout .ib-writer-art {
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
-.ib-inline-pin {
+/* Read on a plain sheet in the preview, whatever its ink on the board */
+.preview-text-container.ib-handout-text {
+  background: #fff;
+  color: #1a1a1a;
+}
+
+.ib-writer ::placeholder {
+  color: inherit;
+  opacity: 0.5;
+}
+
+.ib-writer-pin {
   position: absolute;
-  left: 50%;
   top: 3px;
+  left: calc(50% - 20px);
   width: 40px;
   height: 40px;
-  margin-left: -20px;
-  border: 0;
+  border: none;
   pointer-events: none;
 }
+
+.ib-writer-warning {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6 * var(--ib-writer-px, 1px));
+  padding: calc(5 * var(--ib-writer-px, 1px)) calc(8 * var(--ib-writer-px, 1px));
+  background: #7a1f12;
+  color: #fff;
+  font: calc(13 * var(--ib-writer-px, 1px)) / 1.35 var(--font-sans, sans-serif);
+  text-align: center;
+}
+
+/* Circled words (circled-words.js): an SVG over the text, in the preview and while writing */
+.ib-note-preview .preview-text:has(.ib-circled) {
+  padding: 0.5em 0.8em;      /* the text scrolls: room for a circle at any edge */
+  overflow-x: hidden;
+  line-height: 1.9;
+}
+
+.ib-rings {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ib-writer-rings {
+  position: absolute;
+  color: transparent;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ib-writer-list .ib-writer-rings {
+  clip-path: inset(-0.5em -1em);      /* the items scroll */
+}
+
+/* Preview window: fonts added after the per-container rules above */
+:is(.photo-frame-text, .media-label-text, .preview-text-container).kalam { font-family: 'Kalam', cursive; }
+:is(.photo-frame-text, .media-label-text, .preview-text-container).gochi-hand { font-family: 'Gochi Hand', cursive; }
+:is(.photo-frame-text, .media-label-text, .preview-text-container).orbitron { font-family: 'Orbitron', sans-serif; }
+:is(.photo-frame-text, .media-label-text, .preview-text-container).share-tech-mono { font-family: 'Share Tech Mono', monospace; }
+:is(.photo-frame-text, .media-label-text, .preview-text-container).exo-2 { font-family: 'Exo 2', sans-serif; }
+:is(.photo-frame-text, .media-label-text, .preview-text-container).tektur { font-family: 'Tektur', sans-serif; }
 
 .ib-note-bar {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 41;
+  z-index: 56;          /* over the writing sheet */
   display: flex;
   align-items: center;
   gap: 2px;

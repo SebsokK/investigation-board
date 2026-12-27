@@ -1,9 +1,4 @@
-/** Keep a fixed-position menu on screen. */
-export function keepOnScreen(menu) {
-  const { left, top, width, height } = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - width - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
-}
+import { showContextMenu } from "./helpers.js";
 
 /**
  * A small menu in the look of the note menu.
@@ -15,7 +10,7 @@ export function popupMenu({ x, y }, items) {
   document.querySelectorAll(".ib-context-menu").forEach(el => el.remove());
   const menu = document.createElement("div");
   menu.className = "ib-context-menu";
-  Object.assign(menu.style, { position: "fixed", left: `${x}px`, top: `${y}px`, zIndex: 10000 });
+  Object.assign(menu.style, { position: "fixed", zIndex: 10000 });
   for (const { label, icon, onClick, separator } of items) {
     if (separator) {
       const line = document.createElement("div");
@@ -39,8 +34,7 @@ export function popupMenu({ x, y }, items) {
     document.removeEventListener("pointerdown", outside, true);
     window.removeEventListener("wheel", outside, true);
   };
-  document.body.append(menu);
-  keepOnScreen(menu);
+  showContextMenu(menu, x, y);
   setTimeout(() => {
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("wheel", outside, true);

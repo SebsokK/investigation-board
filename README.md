@@ -92,11 +92,15 @@ Sticky notes, photos and index cards take the size of what is written on them. R
 
 ## What's Inside
 
-- **Case Files** (GM): every clue in one window. Hidden, partly found (actor name stays "???") or found; the notes show up for players on cue.
+- **Case Files** (GM): every clue in one window. Hidden, partly found (actor name stays "???") or found; the notes show up for players on cue. One button lists only what's still to be discovered.
 - **Journal clue controls**: drop a clue into your journal and reveal it, show it to players or move the party from the text.
 - **Scene Regions**: a veil over the scene, lifted one region at a time.
 - **[Alternate Scenes](#alternate-scenes)**: show different versions of the same location to different players.
 - **Macros**: one click turns clues and regions into hotbar macros. Pairs with [Macro Button](https://github.com/mordachai/macro-button).
+- **Write on the board**: double-click a sticky note, photo, index card or list and type right on it. Circle the words that matter with **Ctrl+B**: a pen line, or neon in the Sci-Fi theme.
+- **[Text on the scene](#text-on-the-scene)**: give a handout text and tick **Transparent BG**, and only the words show.
+- **Scene levels**: notes stay on the level where they were made, so one level can be your notebook. The GM moves them with right-click → **Levels**.
+- **Journal pages as documents**: right-click a text page → **Text to Document Note**. Long pages split into numbered notes, and unrevealed GM secrets are left out.
 - **Video notes**: CCTV, CRT, projector or phone footage with grain, glitches and a running timestamp, played in sync for all. [Watch](https://youtu.be/Lvu1c6NTcsU)
 - **[Lists and timelines](#lists-and-timelines)**: tick items off right on the board, keep a timeline that sorts itself, and hide items until they're discovered.
 - **Adventures**: export an Adventure and its Case Files, alternate maps and macros go with it.
@@ -106,6 +110,12 @@ Sticky notes, photos and index cards take the size of what is written on them. R
 **Watch how to set up Alternate Scenes.** Add a different map for the same location, then choose who can see it by selecting players or assigning a key item. Preview the alternate map as the GM and show it to everyone when the time is right.
 
 [<img width="900" alt="Watch the Alternate Scenes tutorial" src=".github/readme/video-alternate-scenes.webp" />](https://youtu.be/dJXCElLcG0E)
+
+### Text on the scene
+
+Handout notes can hold text. Write it in the edit window and pick its ink, font and size (up to 200). The font list shows each name in its own font; the Classic (left) and Sci-Fi (right) themes have their own fonts and inks. Tick **Transparent BG** to hide the picture and leave only the words on the scene, and untick **Pin** to hide the pin. Double-click the text on the board to change it.
+
+<img width="49%" alt="Handout edit window with the font list open, Classic theme" src="https://raw.githubusercontent.com/mordachai/investigation-board/main/.github/readme/handout-text.webp" /> <img width="49%" alt="Handout edit window with the font list open, Sci-Fi theme" src="https://raw.githubusercontent.com/mordachai/investigation-board/main/.github/readme/handout-text-scifi.webp" />
 
 ### Lists and timelines
 

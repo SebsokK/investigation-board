@@ -1,19 +1,19 @@
-import { MODULE_ID, SOCKET_NAME, VIDEO_EXTENSIONS, DEFAULT_STAMP_TINT, FONTS, DOC_BACKGROUNDS, fontBoostOf } from "../config.js";
+import { MODULE_ID, SOCKET_NAME, VIDEO_EXTENSIONS, DEFAULT_STAMP_TINT, DOC_BACKGROUNDS, fontBoostOf } from "../config.js";
+import { cleanDocHtml, docBodyStyle, docLayout } from "../utils/doc-text.js";
 import { listItems, listStyleOf, toggleListItem, setListItemVisibility } from "../utils/list-note.js";
 import { isBoardActive, getBoardLayer } from "./board.js";
 import { collaborativeUpdate, collaborativeDelete, socket, activeGlobalSounds, activeVideoBroadcasts } from "../utils/socket-handler.js";
-import { resolvePinImage, getAvailablePinFiles, pickPinFileForDrawing, resolveStampImage, getAvailableStampFiles, getActiveTheme, resolveInk, resolveTint, openDocument, mediaModeOf } from "../utils/helpers.js";
+import { resolvePinImage, getAvailablePinFiles, pickPinFileForDrawing, resolveStampImage, getAvailableStampFiles, getActiveTheme, resolveInk, resolveTint, openDocument, mediaModeOf, showContextMenu, handoutTextOf, handoutTextStyle, isTextOnly, DEFAULT_HANDOUT_IMAGE } from "../utils/helpers.js";
+import { centredCircles, circleBoxes, circleColor, drawCircles, plainText } from "../utils/circled-words.js";
 import { layoutNote, photoFrameHeight, frameSlices, canFit } from "../utils/note-fit.js";
 import { getPaper, finishOf, seedOf, rng } from "./paper.js";
-import { drawMarks, stripMarks } from "../utils/marks.js";
 import { animate, isMoving, motionEnabled, easeOut, swing } from "./motion.js";
+import { afterPress, canWriteOn, finishWriting, writeOnNote } from "./note-writer.js";
 import { NotePreviewer } from "../apps/note-previewer.js";
-import { afterClick, canEditInline, closeInline, editInline, hasYarn } from "./inline-editor.js";
 import { viewNote } from "./note-bar.js";
-import { keepOnScreen } from "../utils/popup-menu.js";
 import { getEntry, canAddNote, addNotes, similarEntries, attachNotes } from "../utils/case-files.js";
 import { VideoPlayer } from "../apps/video-player.js";
-import { drawAllConnectionLines, requestGlobalRedraw, beginConnectionFrom, endConnectionAt, isInConnectionMode, resetPinConnectionState, updateIncomingConnections, isBoardHidden, isInheritedHidden, isUnderVeil } from "./connection-manager.js";
+import { drawAllConnectionLines, beginConnectionFrom, finishConnectionOn, isInConnectionMode, resetPinConnectionState, updateIncomingConnections, hasConnections, isBoardHidden, isInheritedHidden, isUnderVeil, followNote, requestGlobalRedraw } from "./connection-manager.js";
 
 // v13 namespaced imports
 const Drawing = foundry.canvas.placeables.Drawing;
@@ -131,7 +131,6 @@ export class CustomDrawing extends Drawing {
     this.photoImageSprite = null;
     this.photoMask = null;
     this.stampSprite = null;
-    this.markRings = null;     // red circles around words
     this._ibPose = null;       // {angle, scale} while an animation moves the note
     // List notes: title/items/markers in one container, a hover band, and the
     // clickable rows (note-local coordinates) from the last layout.
@@ -243,6 +242,32 @@ export class CustomDrawing extends Drawing {
   }
 
   /**
+   * Where the note is on screen: its drag preview's place while it's being moved or
+   * resized, else its saved one. Pins and connection lines live outside the note, so they
+   * read this to stay on it during a drag.
+   */
+  get _livePlace() {
+    const preview = this._preview;
+    const doc = preview && ["dragging", "controls"].includes(preview.previewType)
+      ? preview.document : this.document;
+    const { x, y } = this._ibDragPos ?? doc;    // _ibDragPos: dragged by its pin
+    return { x, y, width: doc.shape.width, height: doc.shape.height };
+  }
+
+  /** The pin and lines move in the same frame as the note (or its drag preview). */
+  _refreshPosition() {
+    super._refreshPosition();
+    this._placeShape();
+    if (this.document.flags?.[MODULE_ID]?.type) followNote(this._original ?? this);
+  }
+
+  /** End of a drag (called on the preview): on a cancel, pin and lines go back. */
+  _onDragEnd() {
+    super._onDragEnd();
+    if (this.document.flags?.[MODULE_ID]?.type) requestGlobalRedraw();
+  }
+
+  /**
    * Override _refreshState to hide selection handles for all non-handout IB notes.
    * In v14, Drawing uses DrawingShapeControls (this.controls) for selection/resize handles.
    * _refreshFrame() was deprecated in v14 and no longer called automatically.
@@ -284,11 +309,6 @@ export class CustomDrawing extends Drawing {
   /*  Tilt and movement                           */
   /* -------------------------------------------- */
 
-  _refreshPosition() {
-    super._refreshPosition();
-    this._placeShape();
-  }
-
   /** Core's own rectangle would show behind lifted corners and torn edges. */
   _refreshShape() {
     super._refreshShape();
@@ -320,7 +340,7 @@ export class CustomDrawing extends Drawing {
     const { width, height } = this.document.shape;
     const { angle = 0, scale = 1 } = this._ibPose ?? {};
     const turn = this._getTilt() + angle;
-    const pin = this._getPinPosition(x, y);
+    const pin = this._pinAt({ x, y, width, height });
     const dx = (x + width / 2 - pin.x) * scale, dy = (y + height / 2 - pin.y) * scale;
     const cos = Math.cos(Math.toRadians(turn)), sin = Math.sin(Math.toRadians(turn));
     this.shape.position.set(pin.x + dx * cos - dy * sin, pin.y + dx * sin + dy * cos);
@@ -459,6 +479,14 @@ export class CustomDrawing extends Drawing {
     g.endFill();
   }
 
+  /** While a connection is being made, a press anywhere on the note is its other end. */
+  _onClickLeft(event) {
+    if (!this.document.flags?.[MODULE_ID]?.type || !isInConnectionMode()) return super._onClickLeft(event);
+    event.stopPropagation();
+    this._listSuppressUntil = Date.now() + 1000;     // that press doesn't tick a list item
+    finishConnectionOn(this);
+  }
+
   /**
    * A click (no drag) on a list item ticks it off for everyone. Delayed a little, so the
    * two clicks of a double-click (which opens the preview) don't tick it twice.
@@ -478,16 +506,10 @@ export class CustomDrawing extends Drawing {
     return result;
   }
 
-  /** While a yarn is being drawn, a click ends it on this note. */
-  _onClickLeft(event) {
-    if (!this.document.flags?.[MODULE_ID]?.type || !isInConnectionMode()) return super._onClickLeft(event);
-    event.stopPropagation();
-    endConnectionAt(this);
-    return false;
-  }
-
   /**
-   * Double-click: write on the note. Those without text of their own are opened instead.
+   * Double-click writes on a note with text of its own (note-writer.js), and opens the
+   * others: the player for a video, the preview for the rest. The text notes' preview is
+   * in the note bar.
    */
   _onClickLeft2(event) {
     // A double-click on a list item doesn't tick it (see _onUnclickLeft)
@@ -495,11 +517,11 @@ export class CustomDrawing extends Drawing {
     this._listToggleTimer = null;
     this._listSuppressUntil = Date.now() + 400;
     const noteData = this.document.flags?.[MODULE_ID];
+    if (noteData?.type) event.stopPropagation();   // or the board sees a double-click too
     if (noteData?.type === "pin") return;
     if (noteData?.type) {
-      event.stopPropagation();     // or the board takes it for a click beside the note
-      if (isBoardActive() && canEditInline(noteData)) afterClick(() => editInline(this));
-      else viewNote(this.document);
+      if (isBoardActive() && canWriteOn(noteData)) return afterPress(() => writeOnNote(this));
+      viewNote(this.document);
       return;
     }
     return super._onClickLeft2(event);
@@ -536,7 +558,7 @@ export class CustomDrawing extends Drawing {
   async _showContextMenu(event) {
     const noteData = this.document.flags?.[MODULE_ID];
     if (!noteData) return;
-    closeInline();
+    finishWriting();
     // The buttons above the selected note go with its menu
     if (!this.controlled && isBoardActive()) this.control({ releaseOthers: true });
     // List notes: the item right-clicked, if any (for Hide / Date only / Reveal)
@@ -569,8 +591,6 @@ export class CustomDrawing extends Drawing {
     const menu = document.createElement('div');
     menu.classList.add('ib-context-menu');
     menu.style.position = 'fixed';
-    menu.style.top = `${y}px`;
-    menu.style.left = `${x}px`;
     menu.style.zIndex = '10000';
 
     if (noteData.type === "pin") {
@@ -654,9 +674,8 @@ export class CustomDrawing extends Drawing {
 
       if (connections.length > 0) {
         connections.forEach((conn, i) => {
-          const targetDrawing = getBoardLayer()?.get(conn.targetId);
-          const targetFlags = targetDrawing?.document.flags[MODULE_ID];
-          const rawText = stripMarks(targetFlags?.text || targetFlags?.title || '')
+          const targetFlags = this.document.parent.drawings.get(conn.targetId)?.flags[MODULE_ID];   // on any level
+          const rawText = plainText(handoutTextOf(targetFlags) || targetFlags?.text || targetFlags?.title)
             .replace(/<[^>]*>/g, '').trim();
           const targetLabel = rawText.slice(0, 22) || `Note (${conn.targetId.slice(0, 6)}…)`;
 
@@ -744,7 +763,7 @@ export class CustomDrawing extends Drawing {
       }
 
       // Remove All Connections (only shown when there are some)
-      if (connections.length > 0) {
+      if (hasConnections(this.document)) {
         const removeAllOption = document.createElement('div');
         removeAllOption.innerHTML = '<i class="fas fa-cut"></i> Remove All Connections';
         removeAllOption.classList.add('ib-context-menu-item', 'ib-context-menu-item-danger');
@@ -798,6 +817,8 @@ export class CustomDrawing extends Drawing {
         menu.appendChild(convertOption);
       });
 
+      this._addLevelsMenu(menu);
+
       const sep3 = document.createElement('div');
       sep3.classList.add('ib-context-separator');
       menu.appendChild(sep3);
@@ -819,8 +840,7 @@ export class CustomDrawing extends Drawing {
       };
       menu.appendChild(deleteOption);
 
-      document.body.appendChild(menu);
-      keepOnScreen(menu);
+      showContextMenu(menu, x, y);
       const closeMenu = (e) => {
         if (!menu.contains(e.target)) {
           menu.remove();
@@ -1018,6 +1038,8 @@ export class CustomDrawing extends Drawing {
     }
 
     if (game.user.isGM) {
+      this._addLevelsMenu(menu);
+
       // A note made before its asset was in Case Files: put it in (with the other
       // selected notes, when this one is selected), so it reveals with its entry.
       // A note with no source but the same picture as an entry (e.g. a "???" photo whose
@@ -1194,10 +1216,9 @@ export class CustomDrawing extends Drawing {
       menu.appendChild(stampItem);
     }
 
-    if (hasYarn(this.document)) menu.appendChild(removeConnectionsOption);
+    if (hasConnections(this.document)) menu.appendChild(removeConnectionsOption);
     menu.appendChild(deleteOption);
-    document.body.appendChild(menu);
-    keepOnScreen(menu);
+    showContextMenu(menu, x, y);
 
     // Close menu when clicking elsewhere or scrolling
     const closeMenu = (e) => {
@@ -1445,7 +1466,7 @@ export class CustomDrawing extends Drawing {
     const paperColors = canFit(noteData) ? getActiveTheme().paper : null;
     const layoutType = noteData.type + (paperColors ? ":paper" : "");
     if (this._ibLayoutType && this._ibLayoutType !== layoutType) {
-      for (const key of ["bgShadow", "bgSprite", "photoImageSprite", "photoMask", "noteText", "markRings", "stampSprite"]) {
+      for (const key of ["bgShadow", "bgSprite", "photoImageSprite", "photoMask", "noteText", "circleMarks", "stampSprite"]) {
         const sprite = this[key];
         if (!sprite) continue;
         sprite.parent?.removeChild(sprite);
@@ -1602,7 +1623,6 @@ export class CustomDrawing extends Drawing {
     if (noteData.type === "document") {
       const docW = this.document.shape.width || 595;
       const docH = this.document.shape.height || 842;
-      const MARGIN = Math.round(docW * 0.105);
 
       // Destroy photo sprite if present from a previous type
       if (this.photoImageSprite) {
@@ -1655,18 +1675,16 @@ export class CustomDrawing extends Drawing {
       // Text setup
       const font = noteData.font || game.settings.get(MODULE_ID, "font");
       const textColor = resolveInk(noteData.textColor);
-      const titleFontSize = Math.round((docW / 595) * 28);
-      const bodyFontSize = Math.round((docW / 595) * Math.max(8, noteData.fontSize || 14));
-      const titleAreaHeight = titleFontSize * 3; // space reserved for the title zone
+      const titleStr = noteData.title || "";
+      const layout = docLayout({ width: docW, height: docH, fontSize: noteData.fontSize, hasTitle: !!titleStr });
 
       // Title
-      const titleStr = noteData.title || "";
       const titleStyle = new PIXI.TextStyle({
         fontFamily: font,
-        fontSize: titleFontSize,
+        fontSize: layout.titleFontSize,
         fill: textColor,
         wordWrap: true,
-        wordWrapWidth: docW - MARGIN * 2,
+        wordWrapWidth: layout.bodyWidth,
         align: "center",
       });
       if (!this.docTitleText || this.docTitleText.destroyed) {
@@ -1679,47 +1697,13 @@ export class CustomDrawing extends Drawing {
       }
       this.docTitleText.anchor.set(0.5, 0);
       this.docTitleText.visible = !!titleStr;
-      this.docTitleText.position.set(docW / 2, MARGIN);
+      this.docTitleText.position.set(docW / 2, layout.margin);
 
-      // Body (HTMLText so bold/italic/alignment from journal pages are preserved)
-      const bodyStr = noteData.text || "";
-      // HTMLTextStyle (not TextStyle) sets the SVG foreignObject width so <p> blocks wrap.
-      // tagStyles locks the selected font on every inline tag — without this, <b> falls
-      // back to the browser default bold font instead of inheriting the note's font.
-      const HTMLTextStyle = PIXI.HTMLTextStyle ?? PIXI.TextStyle;
-      const tagFont = { fontFamily: font };
-      const bodyStyle = new HTMLTextStyle({
-        fontFamily: font,
-        fontSize: bodyFontSize,
-        fill: textColor,
-        wordWrap: true,
-        wordWrapWidth: docW - MARGIN * 2,
-        align: "left",
-        tagStyles: {
-          b:      { ...tagFont, fontWeight: 'bold' },
-          strong: { ...tagFont, fontWeight: 'bold' },
-          i:      { ...tagFont, fontStyle: 'italic' },
-          em:     { ...tagFont, fontStyle: 'italic' },
-          u:      tagFont,
-          s:      tagFont,
-          strike: tagFont,
-          span:   tagFont,
-          p:      tagFont,
-        },
-      });
-      // Embed the actual font file into the SVG this style will generate. Without
-      // this, the rasterized SVG has no @font-face of its own — it renders in total
-      // isolation from the page (confirmed: opening the data-URI directly in a new
-      // tab shows the same broken result as on the note) and silently falls back to
-      // a generic font, which needs a different amount of vertical space than what
-      // was measured using the real font a moment earlier — the mismatch gets clipped
-      // with no error. loadFont() caches by URL internally, so this is cheap after
-      // the first call for a given font. Non-custom (system/web-safe) fonts don't
-      // need this — the browser already has them regardless of embedding.
-      const fontDef = FONTS.find(f => f.name === font);
-      if (fontDef?.file) {
-        await bodyStyle.loadFont(`modules/${MODULE_ID}/assets/fonts/${fontDef.file}`);
-      }
+      // Body (HTMLText so bold/italic/alignment from journal pages are preserved). Cleaned
+      // here too: notes made up to 6.2.0 kept the journal's own fonts, which the drawn image
+      // doesn't have, so their text was measured in one font, drawn in another and cut off.
+      const bodyStr = cleanDocHtml(noteData.text);
+      const bodyStyle = await docBodyStyle({ font, color: textColor, layout });
       if (!this.docBodyText || this.docBodyText.destroyed) {
         this.docBodyText = new PIXI.HTMLText(bodyStr, bodyStyle);
         this.docBodyText.anchor.set(0, 0);
@@ -1751,7 +1735,7 @@ export class CustomDrawing extends Drawing {
       this.docBodyText.maxHeight = 8000;
       this.docBodyText.anchor.set(0, 0);
       this.docBodyText.visible = true;
-      this.docBodyText.position.set(MARGIN, MARGIN + (titleStr ? titleAreaHeight + 20 : 0));
+      this.docBodyText.position.set(layout.margin, layout.bodyTop);
 
       // PIXI.HTMLText's texture regeneration is async (rasterizes via a data-URI
       // <img>) and its own _render() loop fires it without awaiting it — a stale-
@@ -1766,8 +1750,16 @@ export class CustomDrawing extends Drawing {
       // call's handler and that promise never resolves. Waiting forever left the note's
       // sprite update "running" for good, and every later change (stamp, text, ink)
       // only queued behind it until the page was reloaded.
+      const body = this.docBodyText;
+      const drawBody = async () => {
+        await body.updateText(false);
+        // PIXI hands the picture over without waiting for it: once ready, upload it again,
+        // or the note can stay blank until its next change.
+        await body.source?.decode().catch(() => {});
+        if (!body.destroyed) body.texture?.baseTexture?.update();
+      };
       await Promise.race([
-        this.docBodyText.updateText(false),
+        drawBody(),
         new Promise(resolve => setTimeout(resolve, 1500)),
       ]);
 
@@ -1804,7 +1796,7 @@ export class CustomDrawing extends Drawing {
       return;
     }
 
-    // HANDOUT NOTE LAYOUT (Image-only, transparent background)
+    // HANDOUT NOTE LAYOUT (image and/or text, transparent background)
     if (isHandout) {
       const drawingWidth = this.document.shape.width || 400;
       const drawingHeight = this.document.shape.height || 400;
@@ -1828,8 +1820,10 @@ export class CustomDrawing extends Drawing {
         this.shape.addChild(this.photoImageSprite);
       }
 
-      const imagePath = noteData.image || "modules/investigation-board/assets/newhandout.webp";
-      try {
+      const textOnly = isTextOnly(noteData);
+      const imagePath = noteData.image || DEFAULT_HANDOUT_IMAGE;
+      if (textOnly) this.photoImageSprite.visible = false;
+      else try {
         const texture = await PIXI.Assets.load(imagePath);
         if (texture && this.photoImageSprite && this.photoImageSprite.parent) {
           this.photoImageSprite.texture = texture;
@@ -1874,8 +1868,24 @@ export class CustomDrawing extends Drawing {
       // --- Pin Sprite (managed by updatePins, just load texture here) ---
       await this._loadPinTexture(noteData);
 
-      // Hide text sprites (handouts don't have text)
-      if (this.noteText) this.noteText.visible = false;
+      // --- Text, straight on the scene (or over the picture) ---
+      const text = handoutTextOf(noteData);
+      const style = new PIXI.TextStyle({
+        ...handoutTextStyle(noteData), align: "center", wordWrap: true, wordWrapWidth: drawingWidth - 2,
+      });
+      if (text.trim() && (!this.noteText || this.noteText.destroyed)) {
+        this.noteText = new PIXI.Text("", style);
+        this.shape.addChild(this.noteText);
+      }
+      if (this.noteText && !this.noteText.destroyed) {
+        const drawn = plainText(text);
+        this.noteText.visible = !!text.trim();
+        this.noteText.anchor.set(0.5);
+        this.noteText.style = style;
+        this.noteText.text = drawn;
+        this.noteText.position.set(drawingWidth / 2, drawingHeight / 2);
+        this._drawCircledWords(centredCircles(text, drawn, style), style.fontSize);
+      }
 
       await this._loadStampTexture(noteData);
       return; // Early exit for handout notes
@@ -2060,7 +2070,7 @@ export class CustomDrawing extends Drawing {
       this.noteText.resolution = isIndex ? 2 : 3;
       this.noteText.texture.baseTexture.mipmap = PIXI.MIPMAP_MODES.ON;
     }
-    this._drawMarkRings(layout);
+    this._drawCircledWords(layout.circles, layout.style.fontSize);
 
     await this._loadStampTexture(noteData);
   }
@@ -2089,26 +2099,22 @@ export class CustomDrawing extends Drawing {
     this.bgShadow.scale.set(1);
   }
 
-  /** Red circles around the marked words; one just added is drawn before your eyes. */
-  _drawMarkRings({ circles, style }) {
-    const key = `marks.${this.document.id}`;
+  /** Circles around words of `noteText`, boxes from its centre; one just added is drawn before your eyes. */
+  _drawCircledWords(boxes, fontSize) {
     const before = this._ibCircles;
-    this._ibCircles = circles;
-    if (!circles.length) {
-      this.markRings?.clear();
-      return;
+    this._ibCircles = boxes;
+    if (!boxes.length && !this.circleMarks) return;
+    if (!this.circleMarks || this.circleMarks.destroyed) {
+      this.circleMarks = new PIXI.Graphics();
+      this.shape.addChild(this.circleMarks);
     }
-    if (!this.markRings || this.markRings.destroyed) {
-      this.markRings = new PIXI.Graphics();
-      this.shape.addChild(this.markRings);
-    }
-    const draw = progress => drawMarks(this.markRings, this._ibCircles, {
-      color: getActiveTheme().markColor ?? "#ff5c5c",
-      width: Math.max(1.3, style.fontSize * 0.11),
-      seed: seedOf(this.document.id),
-      progress,
-    });
-    if (before && circles.length > before.length) animate(key, 350 + 300 * circles.length, draw);
+    const key = `marks.${this.document.id}`;
+    const draw = progress => {
+      if (!this.circleMarks || this.circleMarks.destroyed) return;
+      this.circleMarks.clear();
+      drawCircles(this.circleMarks, this._ibCircles, this.noteText.position, fontSize, circleColor(this.document.flags[MODULE_ID]), progress);
+    };
+    if (before && boxes.length > before.length) animate(key, 350 + 300 * boxes.length, draw);
     else if (!isMoving(key)) draw(1);
   }
 
@@ -2182,8 +2188,12 @@ export class CustomDrawing extends Drawing {
     const font = noteData.font || game.settings.get(MODULE_ID, "font");
     const ink = resolveInk(noteData.textColor);
     const style = listStyleOf(noteData);
-    const items = listItems(noteData);
-    const title = String(noteData.title ?? "").trim();
+    // Drawn without the marks of circled words; `marked` keeps them for the circles
+    const items = listItems(noteData).map(item => ({
+      ...item, date: plainText(item.date), text: plainText(item.text), marked: item.text, markedDate: item.date,
+    }));
+    const markedTitle = String(noteData.title ?? "").trim();
+    const title = plainText(markedTitle);
 
     // Same size scale as index cards: anchored to the index width setting, not the
     // note's own width, so scaling the note gives room without changing the text size.
@@ -2269,6 +2279,10 @@ export class CustomDrawing extends Drawing {
       }
     }
 
+    const circles = new PIXI.Graphics();
+    const fadedCircles = new PIXI.Graphics();     // GM view of hidden items
+    fadedCircles.alpha = 0.35;
+
     // Title
     let y = top;
     if (L.titleM) {
@@ -2276,6 +2290,8 @@ export class CustomDrawing extends Drawing {
       titleText.anchor.set(0.5, 0);
       titleText.position.set(W / 2, y);
       this.listContainer.addChild(titleText);
+      drawCircles(circles, circleBoxes(markedTitle, title, L.titleStyle),
+        { x: (W - L.titleM.width) / 2, y }, L.size * 1.35, circleColor(noteData));
       y += L.titleH;
     }
 
@@ -2302,6 +2318,9 @@ export class CustomDrawing extends Drawing {
           date.position.set(marginX + L.dateW, y + lineH * 0.05);   // smaller font, same first line
           date.alpha = markAlpha;
           this.listContainer.addChild(date);
+          const { width } = L.dateMetrics[i];
+          drawCircles(markAlpha < 1 ? fadedCircles : circles, circleBoxes(item.markedDate, item.date, L.dateStyle),
+            { x: marginX + L.dateW - width, y: date.y }, L.size * 0.9, circleColor(noteData));
         }
         // Undated lines (no "|") get a small dot
         dots.push([y + lineH / 2, L.size * (item.dated ? 0.22 : 0.12), markAlpha]);
@@ -2345,6 +2364,8 @@ export class CustomDrawing extends Drawing {
         text.position.set(textX, y);
         text.alpha = textAlpha;
         this.listContainer.addChild(text);
+        drawCircles(faded ? fadedCircles : circles, circleBoxes(item.marked, item.text, L.bodyStyle),
+          text.position, L.size, circleColor(noteData));
       }
 
       // Done (bullets, numbers, timeline): a line through the whole item, marker included
@@ -2388,7 +2409,7 @@ export class CustomDrawing extends Drawing {
       }
       this.listContainer.addChild(railLine);
     }
-    this.listContainer.addChild(marks);
+    this.listContainer.addChild(marks, circles, fadedCircles);
 
     if (shown < items.length) {
       const more = new PIXI.Text(`+${items.length - shown} more`, L.markerStyle);
@@ -2407,16 +2428,18 @@ export class CustomDrawing extends Drawing {
   /**
    * Center point of this note's pin, in world coordinates. Single source of truth for
    * pin placement — consumed by connection-line drawing, updatePins(), and pin-drag.
-   * @param {number} [x] - Override for this.document.x (used for live drag previews
-   *   before the position is committed to the document).
-   * @param {number} [y] - Override for this.document.y.
+   * Follows the note during a drag (see _livePlace).
    */
-  _getPinPosition(x = this.document.x, y = this.document.y) {
+  _getPinPosition() {
+    return this._pinAt(this._livePlace);
+  }
+
+  _pinAt({ x, y, width, height }) {
     const noteData = this.document.flags[MODULE_ID];
     if (!noteData) return { x, y };
 
-    const noteWidth = this.document.shape.width || 200;
-    const noteHeight = this.document.shape.height || 200;
+    const noteWidth = width || 200;
+    const noteHeight = height || 200;
 
     if (noteData.type === "pin") {
       return {
@@ -2448,14 +2471,14 @@ export class CustomDrawing extends Drawing {
    * "pin"-type notes are just a single dot with no meaningful sides, so they always
    * resolve to their center regardless of which anchor was requested/stored — keeps
    * them visually identical to _getPinPosition() in every render/hit-test path.
+   * Follows the note during a drag (see _livePlace).
    * @param {"top"|"right"|"bottom"|"left"} anchor
-   * @param {number} [x] - Override for this.document.x (drag preview).
-   * @param {number} [y] - Override for this.document.y.
    */
-  _getAnchorPosition(anchor, x = this.document.x, y = this.document.y) {
+  _getAnchorPosition(anchor) {
+    const { x, y, width, height } = this._livePlace;
     const noteData = this.document.flags[MODULE_ID];
-    const w = this.document.shape.width || 40;
-    const h = this.document.shape.height || 40;
+    const w = width || 40;
+    const h = height || 40;
     if (noteData?.type === "pin") {
       return { x: x + w / 2, y: y + h / 2 };
     }
@@ -2468,8 +2491,41 @@ export class CustomDrawing extends Drawing {
   }
 
   /**
-   * Convert this pin-only note into a different note type, keeping connections and linkedObject.
+   * "Levels" submenu (GM, scenes with two or more Scene Levels): show the note, or every
+   * selected note when this one is selected, on one level or on all of them.
    */
+  _addLevelsMenu(menu) {
+    const levels = canvas.scene?.levels?.sorted ?? [];
+    if (!game.user.isGM || levels.length < 2) return;
+    const levelsItem = document.createElement('div');
+    levelsItem.classList.add('ib-context-menu-item', 'ib-has-submenu');
+    levelsItem.innerHTML = '<i class="fa-solid fa-stairs"></i><span style="flex:1">Levels</span><span class="ib-menu-value"></span><i class="fas fa-caret-right"></i>';
+    const submenu = document.createElement('div');
+    submenu.classList.add('ib-submenu');
+    levelsItem.appendChild(submenu);
+
+    const current = this.document.levels;
+    levelsItem.querySelector(".ib-menu-value").textContent = !current.size ? "All"
+      : levels.filter(l => current.has(l.id)).map(l => l.name).join(", ");
+    const add = (label, ids, active) => {
+      const item = document.createElement('div');
+      item.classList.add('ib-context-menu-item');
+      item.classList.toggle('ib-active', active);
+      item.innerHTML = '<i class="fa-solid fa-stairs"></i> ';
+      item.append(label);   // text node: level names are never parsed as HTML
+      item.onclick = async (e) => {
+        e.stopPropagation();
+        menu.remove();
+        const notes = this.controlled ? (getBoardLayer()?.controlled ?? []) : [this];
+        await canvas.scene.updateEmbeddedDocuments("Drawing", notes.map(n => ({ _id: n.document.id, levels: ids })));
+      };
+      submenu.appendChild(item);
+    };
+    add("All Levels", [], !current.size);
+    for (const level of levels) add(level.name, [level.id], current.has(level.id));
+    menu.appendChild(levelsItem);
+  }
+
   /**
    * Convert this pin-only note into a different note type.
    * Deletes the pin and creates a fresh note of the target type at the same position,
@@ -2489,7 +2545,7 @@ export class CustomDrawing extends Drawing {
     // pin and its connections are touched.
     // createNote() handles all dimensions, fill, defaults, and opens the edit sheet.
     const { createNote } = await import("../utils/creation-utils.js");
-    const newDoc = await createNote(targetType, { x: savedX, y: savedY });
+    const newDoc = await createNote(targetType, { x: savedX, y: savedY, levels: this.document.levels });
 
     if (!newDoc?.id) {
       ui.notifications.error("Investigation Board: Could not create replacement note — conversion aborted.");

@@ -1,10 +1,10 @@
 import { MODULE_ID } from "../config.js";
-import { BOARD_LAYER, getBoardLayer } from "./board.js";
+import { BOARD_LAYER, getBoardLayer, noteAt } from "./board.js";
 import { isInConnectionMode, resetPinConnectionState, clearConnectionNumbers, requestGlobalRedraw } from "./connection-manager.js";
 import { collaborativeCreateMany, collaborativeDelete } from "../utils/socket-handler.js";
 import { createNote, getNoteDimensions, openNoteFilePicker } from "../utils/creation-utils.js";
 import { popupMenu } from "../utils/popup-menu.js";
-import { closeInline } from "./inline-editor.js";
+import { finishWriting } from "./note-writer.js";
 import { BatchEditDialog } from "../apps/batch-edit-dialog.js";
 import { CaseFiles } from "../apps/case-files.js";
 
@@ -145,7 +145,7 @@ export class BoardLayer extends DrawingsLayer {
 
   /** @override */
   _deactivate() {
-    closeInline();
+    finishWriting();
     super._deactivate();
     resetPinConnectionState();
     clearConnectionNumbers();
@@ -158,18 +158,25 @@ export class BoardLayer extends DrawingsLayer {
     if (game.activeTool === "select" && !event.shiftKey && !this.hover && !isInConnectionMode()) this.releaseAll();
   }
 
-  /** Double-click on the bare board: a sticky note, pinned there. */
+  /**
+   * Double-click on the bare board: a sticky note pinned there, ready to write on
+   * (note-writer.js). A double-click on a note is handled by the note.
+   * @override
+   */
   _onClickLeft2(event) {
     if (game.activeTool !== "select" || isInConnectionMode()) return super._onClickLeft2(event);
     const { x, y } = event.interactionData.origin;
-    // A locked note lets clicks through
-    const onNote = this.placeables.some(n => n.visible && n.document.shape.width
-      && x >= n.document.x && x <= n.document.x + n.document.shape.width
-      && y >= n.document.y && y <= n.document.y + n.document.shape.height);
-    if (onNote) return;
-    if (game.paused && !game.user.isGM) return ui.notifications.warn("GAME.PausedWarning", { localize: true });
-    const { width } = getNoteDimensions("sticky");
-    createNote("sticky", { x: Math.round(x - width / 2), y: Math.round(y - 23) });
+    // Locked notes let clicks through to the board
+    if (noteAt({ x, y })) return;
+    if (game.paused && !game.user.isGM) {
+      ui.notifications.warn("GAME.PausedWarning", { localize: true });
+      return;
+    }
+    createNote("sticky", {
+      x: Math.round(x - getNoteDimensions("sticky").width / 2),
+      y: Math.round(y - 23),      // where the pin is (see CustomDrawing#_getPinPosition)
+      write: true
+    });
   }
 
   /** There is no "clear" tool; deleting every note at once isn't offered. */
@@ -245,6 +252,7 @@ export class BoardLayer extends DrawingsLayer {
       const d = object._pasteObject(offset, { hidden, snap, cut: false });
       const copy = object.document.clone(d, { parent: canvas.scene, discardInvalidEmbedded: true }).toObject();
       delete copy._id;
+      if (object.scene !== canvas.scene) delete copy.levels;   // onto the level being viewed
       // A copy starts unconnected (its targets are the originals' targets).
       if (copy.flags?.[MODULE_ID]) copy.flags[MODULE_ID].connections = [];
       return copy;
@@ -402,6 +410,12 @@ function makeDrawingTab(Base) {
 export function registerBoardLayer() {
   CONFIG.Canvas.layers[BOARD_LAYER] = { layerClass: BoardLayer, group: "interface" };
   CONFIG.Canvas.layers.drawings.layerClass = makeDrawingsLayer(CONFIG.Canvas.layers.drawings.layerClass);
+  // Core's cut & paste keeps the old scene's levels: in another scene, notes go on the viewed one
+  Hooks.on("pasteDrawing", (objects, data, { cut } = {}) => {
+    if (!cut || objects[0]?.scene === canvas.scene) return;
+    const levels = canvas.level && canvas.scene.levels?.size > 1 ? [canvas.level.id] : [];
+    for (const d of data) if (d.flags?.[MODULE_ID]?.type) d.levels = [...levels];
+  });
   const sidebar = CONFIG.Drawing.sidebar;
   if (sidebar?.applicationClass) sidebar.applicationClass = makeDrawingTab(sidebar.applicationClass);
 

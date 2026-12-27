@@ -1,8 +1,10 @@
 import { MODULE_ID } from "../config.js";
-import { getActorDisplayName, openDocument, mediaModeOf } from "./helpers.js";
-import { stripHtml, composeEntryText } from "./creation-utils.js";
+import { getActorDisplayName, openDocument, mediaModeOf, handoutTextOf, isTextOnly } from "./helpers.js";
+import { stripHtml, composeEntryText, noteName } from "./creation-utils.js";
+import { hasSecrets, readableHtml } from "./doc-text.js";
 import { playerListText } from "./list-note.js";
-import { stripMarks } from "./marks.js";
+import { plainText } from "./circled-words.js";
+import { levelToView } from "./revelation.js";
 
 /**
  * Case Files — the GM's organizer for investigation assets.
@@ -288,9 +290,13 @@ async function applySource(entry, source = null) {
   }
 
   if (entry.kind === "text") {
-    const text = stripHtml(source.text?.content || "");
+    // The text ends up on notes players read: the GM's unrevealed secrets stay out.
+    const html = source.text?.content || "";
+    const text = stripHtml(readableHtml(html));
     const key = hash(text);
     if (entry.sourceKey === key) return false;
+    // Taken as written by an older version: only a secret is worth rewriting its notes for
+    if (entry.sourceKey === hash(stripHtml(html)) && !hasSecrets(html)) return false;
     entry.text = text;
     entry.sourceKey = key;
     return true;
@@ -449,7 +455,7 @@ function namedNotes(entry) {
 function labelFromText(entry, text) {
   // An unnamed actor's notes may hold players' guesses — never adopt those as the name.
   if (!NAMED_NOTE[entry.kind] || entry.unnamed || typeof text !== "string") return null;
-  const t = stripMarks(text).trim();
+  const t = plainText(text).trim();
   if (!t || t === UNKNOWN) return null;
   return entry.kind === "text" ? t.split(/\n\s*\n/)[0].trim() || null : t;
 }
@@ -467,7 +473,7 @@ async function pushLabel(entry) {
   for (const { scene, drawing } of namedNotes(entry)) {
     const current = drawing.flags[MODULE_ID].text ?? "";
     const text = textWithLabel(entry, current);
-    if (stripMarks(text) === stripMarks(current)) continue;     // keeps the note's circled words
+    if (plainText(text) === plainText(current)) continue;     // circled words stay circled
     if (!perScene.has(scene)) perScene.set(scene, []);
     perScene.get(scene).push({ _id: drawing.id, [`flags.${MODULE_ID}.text`]: text });
   }
@@ -708,7 +714,7 @@ async function syncNoteNames(entry) {
   const perScene = new Map();
   for (const { scene, drawing } of collectNotes([entry]).get(entry.id) ?? []) {
     const flags = drawing.flags[MODULE_ID];
-    if (flags.type !== "photo" || flags.text === name) continue;
+    if (flags.type !== "photo" || plainText(flags.text) === name) continue;
     const u = { _id: drawing.id, [`flags.${MODULE_ID}.text`]: name };
     if (flags.linkedObject) u[`flags.${MODULE_ID}.linkedObject`] = relabelLink(flags.linkedObject, name);
     if (!perScene.has(scene)) perScene.set(scene, []);
@@ -920,6 +926,23 @@ export async function reconcileCaseFiles() {
     await syncEntry(entry.id);
     await adoptOfflineLabel(getEntry(entry.id) ?? entry);
   }
+  await repairNames();
+}
+
+/** Notes whose text changed under an older version kept their old name: a real name under "???", a secret. */
+async function repairNames() {
+  const tracked = new Set([...collectNotes(getEntries()).values()].flat().map(n => n.drawing));
+  for (const scene of game.scenes) {
+    const updates = [];
+    for (const drawing of scene.drawings) {
+      const flags = drawing.flags?.[MODULE_ID];
+      if (!["photo", "index", "sticky"].includes(flags?.type)) continue;
+      if (!tracked.has(drawing) && plainText(flags.text).trim() !== UNKNOWN) continue;
+      const name = noteName(flags);
+      if (drawing.name !== name) updates.push({ _id: drawing.id, name });
+    }
+    if (updates.length) await scene.updateEmbeddedDocuments("Drawing", updates, { ibReveal: true });
+  }
 }
 
 /** One-time move of the old "Discovered" entries (all were revealed) into Case Files. */
@@ -963,7 +986,7 @@ async function registerMediaNotes(drawings) {
     const key = mediaKey(m.kind, m.src);
     if (!files.has(key)) {
       const name = decodeURIComponent(m.src.split("/").pop() ?? "").replace(/\.[^.]+$/, "");
-      files.set(key, { ...m, label: (flags.text ?? "").trim() || name || "Untitled", image: flags.image ?? null, notes: [] });
+      files.set(key, { ...m, label: plainText(flags.text).trim() || name || "Untitled", image: flags.image ?? null, notes: [] });
     }
     files.get(key).notes.push(drawing);
   }
@@ -1014,6 +1037,8 @@ export function entryOfNote(drawing) {
 const NOTE_KIND = { photo: "image", handout: "image", sticky: "text", index: "text", document: "text", list: "text" };
 const NOTE_NAME = { photo: "Photo", handout: "Handout", sticky: "Sticky Note", index: "Index Card", document: "Document", list: "List" };
 
+const noteKind = flags => isTextOnly(flags) ? "text" : NOTE_KIND[flags?.type];
+
 /**
  * Entries a source-less note may stand for, offered in its "Add to Case Files" menu:
  * those showing the same picture (e.g. a "???" photo made from an actor's entry that was
@@ -1023,7 +1048,7 @@ const NOTE_NAME = { photo: "Photo", handout: "Handout", sticky: "Sticky Note", i
  */
 export function similarEntries(drawing) {
   const flags = drawing?.flags?.[MODULE_ID];
-  if (!flags?.image || !NOTE_KIND[flags.type] || NOTE_KIND[flags.type] !== "image") return [];
+  if (!flags?.image || noteKind(flags) !== "image") return [];
   if (linkedUuid(flags) || flags.revealSource) return [];   // it has a source: added as that
   const current = entryOf(flags);
   if (current && !isStandIn(current)) return [];             // already a real asset's note
@@ -1069,30 +1094,30 @@ function readableFileName(src) {
 /** A new entry standing for the note itself (no source document). */
 function entryFromNote(drawing) {
   const flags = drawing.flags[MODULE_ID];
-  const kind = NOTE_KIND[flags.type];
+  const kind = noteKind(flags);
   const entry = {
     id: stableEntryId(`note:${drawing.uuid}`), kind, sourceUuid: null, comment: "",
     revealed: !drawing.hidden, addedAt: Date.now(), by: game.user.id,
   };
   if (kind === "image") {
     // The caption as written ("???" stays "???"), else a file name that reads like words.
-    const caption = stripMarks(flags.text).trim();
+    const caption = plainText(flags.text).trim();
     entry.image = flags.image || null;
     entry.label = caption || readableFileName(flags.image) || NOTE_NAME[flags.type];
     return entry;
   }
   // Text: the first paragraph is the name, the rest the body (composeEntryText puts them back).
-  const raw = flags.type === "document" ? stripHtml(flags.text ?? "") : String(flags.text ?? "");
+  const raw = flags.type === "document" ? stripHtml(flags.text ?? "") : String((flags.type === "handout" ? handoutTextOf(flags) : flags.text) ?? "");
   const [first, ...rest] = raw.trim().split(/\n\s*\n/);
   // Document and list notes have a title of their own (a list's body is its items).
   const title = ["document", "list"].includes(flags.type) ? (flags.title ?? "").trim() : "";
   if (flags.type === "list") {
     // Only the items players see: an entry's text can end up on a note on the board
-    entry.label = title || NOTE_NAME.list;
+    entry.label = plainText(title) || NOTE_NAME.list;
     entry.text = playerListText(raw).trim();
     return entry;
   }
-  entry.label = title || stripMarks(first).trim() || NOTE_NAME[flags.type];
+  entry.label = plainText(title || first).trim() || NOTE_NAME[flags.type];
   entry.text = title ? raw.trim() : rest.join("\n\n");
   return entry;
 }
@@ -1304,13 +1329,14 @@ const panIndex = new Map();
 export async function panToEntry(entry) {
   if (!entry?.id) return false;
   let list = collectNotes([entry]).get(entry.id) ?? [];
-  if (!isGM()) list = list.filter(n => n.scene === canvas.scene && !n.drawing.hidden);
+  if (!isGM()) list = list.filter(n => n.scene === canvas.scene && n.drawing.viewed && !n.drawing.hidden);
   list.sort((a, b) => (b.scene === canvas.scene) - (a.scene === canvas.scene));
   if (!list.length) return false;
   const i = (panIndex.get(entry.id) ?? -1) + 1;
   panIndex.set(entry.id, i);
   const { scene, drawing } = list[i % list.length];
-  if (scene !== canvas.scene) await scene.view();
+  const level = levelToView(drawing);
+  if (scene !== canvas.scene || level) await scene.view(level ? { level } : {});
   const { width = 0, height = 0 } = drawing.shape ?? {};
   canvas.animatePan({ x: drawing.x + width / 2, y: drawing.y + height / 2 });
   return true;
@@ -1572,6 +1598,7 @@ export function registerCaseHooks() {
     if (!("hidden" in data)) update.hidden = !entry.revealed;
     if (entry.unnamed && flags.type === "photo" && flags.text !== UNKNOWN) {
       update[`flags.${MODULE_ID}.text`] = UNKNOWN;
+      update.name = UNKNOWN;
       if (flags.linkedObject) update[`flags.${MODULE_ID}.linkedObject`] = relabelLink(flags.linkedObject, UNKNOWN);
     }
     if (Object.keys(update).length) drawing.updateSource(update);
